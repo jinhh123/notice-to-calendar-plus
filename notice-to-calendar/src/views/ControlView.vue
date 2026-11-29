@@ -21,6 +21,7 @@ const status = ref({})
 const error = ref('')
 const loading = ref(false)
 const busy = ref('')
+const hasTried = ref(false) // 首次检测是否完成，避免首屏闪 Empty
 
 let timer = null
 let controller = null
@@ -113,6 +114,7 @@ async function loadStatus() {
     }
   } finally {
     loading.value = false
+    hasTried.value = true
   }
 }
 
@@ -167,6 +169,22 @@ onBeforeUnmount(() => {
       <button class="standalone" type="button" @click="openStandalone">🪟 独立窗口</button>
     </div>
 
+    <!-- 首次检测中 -->
+    <div v-if="!hasTried" class="boot-hint">正在检测本地采集端…</div>
+
+    <!-- API 离线：页面中央优雅降级，不白屏、不报 500 -->
+    <div v-else-if="!apiOnline" class="empty-state" role="alert">
+      <div class="empty-icon">📡</div>
+      <h2>未检测到本地采集端</h2>
+      <p>请启动知识库管家。不影响你正常使用日历和破冰功能。</p>
+      <ol class="empty-steps">
+        <li>双击桌面「微信知识库管家」</li>
+        <li>点击「一键启动服务」</li>
+      </ol>
+      <button class="primary" type="button" @click="loadStatus">重新检测</button>
+    </div>
+
+    <template v-else>
     <div v-if="error" class="banner" role="alert">
       <span>⚠️ {{ error }}</span>
       <button type="button" @click="loadStatus">重试</button>
@@ -242,12 +260,6 @@ onBeforeUnmount(() => {
         <button type="button" :disabled="Boolean(busy)" @click="control('toggle_pause')">切换状态</button>
       </article>
       <article class="action-card">
-        <span class="action-icon purple">🧭</span>
-        <h3>状态面板</h3>
-        <p>打开 Tkinter 原生状态窗口，查看队列、倒计时和自检。</p>
-        <button type="button" :disabled="Boolean(busy)" @click="control('open_panel')">打开面板</button>
-      </article>
-      <article class="action-card">
         <span class="action-icon gray">📄</span>
         <h3>查看日志</h3>
         <p>直接打开 tray_app.log，排查扫描、热键或 API 问题。</p>
@@ -297,6 +309,7 @@ onBeforeUnmount(() => {
       <span>本地只读 · 不发送消息 · 数据只写 D:\KnowledgeBase</span>
       <span>最后刷新：{{ status.server_time || '—' }}</span>
     </footer>
+    </template>
   </section>
 </template>
 
@@ -318,7 +331,16 @@ onBeforeUnmount(() => {
 .banner { display: flex; justify-content: space-between; align-items: center; max-width: 1180px; margin: 0 auto 12px; padding: 10px 14px; font-size: 13px; color: #b42318; background: #fff5f4; border: 1px solid #ffd6d2; border-radius: 11px; }
 .banner button { padding: 4px 12px; color: #b42318; background: #fff; border: 1px solid #ffc9c4; border-radius: 7px; cursor: pointer; }
 
-.hero { display: flex; justify-content: space-between; gap: 20px; max-width: 1180px; margin: 0 auto 14px; padding: 24px 26px; background: #fff; border: 1px solid #e9edf3; border-left: 6px solid #1677ff; border-radius: 18px; box-shadow: 0 10px 30px rgba(15, 35, 70, 0.06); }
+/* 首次检测 / 离线空状态（与破冰助手卡片风格一致） */
+.boot-hint { max-width: 1180px; margin: 60px auto; text-align: center; font-size: 13px; color: #9aa4af; }
+.empty-state { max-width: 520px; margin: 72px auto; padding: 44px 28px; text-align: center; background: #fff; border: 1px solid #e9edf3; border-radius: 16px; box-shadow: 0 6px 20px rgba(15, 35, 70, 0.05); }
+.empty-icon { font-size: 46px; line-height: 1; }
+.empty-state h2 { margin: 16px 0 8px; font-size: 18px; font-weight: 750; }
+.empty-state p { margin: 0; font-size: 13px; line-height: 1.7; color: #8f959e; }
+.empty-steps { display: inline-block; margin: 18px 0 4px; padding-left: 20px; text-align: left; font-size: 12.5px; line-height: 2; color: #6b7684; }
+.empty-state .primary { margin-top: 18px; }
+
+.hero { display: flex; justify-content: space-between; gap: 20px; max-width: 1180px; margin: 0 auto 14px; padding: 24px 26px; background: #fff; border: 1px solid #e9edf3; border-left: 6px solid #1677ff; border-radius: 16px; box-shadow: 0 6px 20px rgba(15, 35, 70, 0.05); }
 .hero.warn { border-left-color: #d97706; }
 .hero.off { border-left-color: #9ca3af; }
 .hero-left { display: flex; align-items: flex-start; gap: 16px; min-width: 0; }
@@ -345,7 +367,7 @@ onBeforeUnmount(() => {
 .pill.muted { color: #8f959e; }
 
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-width: 1180px; margin: 0 auto 22px; }
-.metric { display: flex; gap: 12px; align-items: center; padding: 14px 16px; background: #fff; border: 1px solid #e9edf3; border-radius: 14px; min-width: 0; }
+.metric { display: flex; gap: 12px; align-items: center; padding: 14px 16px; background: #fff; border: 1px solid #e9edf3; border-radius: 16px; min-width: 0; }
 .metric-icon { display: grid; place-items: center; width: 42px; height: 42px; font-size: 20px; border-radius: 12px; flex-shrink: 0; }
 .metric-icon.blue, .action-icon.blue { background: #e8f2ff; }
 .metric-icon.green, .action-icon.green { background: #e9f8ef; }
@@ -358,17 +380,17 @@ onBeforeUnmount(() => {
 
 .section-title { max-width: 1180px; margin: 0 auto 10px; font-size: 16px; font-weight: 700; }
 .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 1180px; margin: 0 auto 22px; }
-.action-card { display: flex; flex-direction: column; gap: 7px; padding: 16px; background: #fff; border: 1px solid #e9edf3; border-radius: 15px; transition: transform 0.18s ease, box-shadow 0.18s ease; min-width: 0; }
-.action-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(15, 35, 70, 0.07); }
+.action-card { display: flex; flex-direction: column; gap: 7px; padding: 16px; background: #fff; border: 1px solid #e9edf3; border-radius: 16px; transition: transform 0.18s ease, box-shadow 0.18s ease; min-width: 0; }
+.action-card:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(15, 35, 70, 0.06); }
 .action-icon { display: grid; place-items: center; width: 44px; height: 44px; font-size: 21px; border-radius: 13px; }
-.action-card h3 { margin: 3px 0 0; font-size: 14.5px; font-weight: 700; }
+.action-card h3 { margin: 3px 0 0; font-size: 14px; font-weight: 700; }
 .action-card p { margin: 0; min-height: 38px; font-size: 12px; line-height: 1.6; color: #7a8492; }
 .action-card button, .action-link { align-self: flex-start; margin-top: 2px; padding: 6px 12px; font-size: 12px; color: #1677ff; background: #f2f7ff; border: 1px solid #d6e6ff; border-radius: 8px; cursor: pointer; text-decoration: none; font-family: inherit; }
 .action-card button:hover:not(:disabled), .action-link:hover { background: #e8f2ff; border-color: #b3d4ff; }
 .action-card button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .details { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 12px; max-width: 1180px; margin: 0 auto 20px; }
-.panel { padding: 18px; background: #fff; border: 1px solid #e9edf3; border-radius: 15px; min-width: 0; }
+.panel { padding: 18px; background: #fff; border: 1px solid #e9edf3; border-radius: 16px; min-width: 0; }
 .panel h2 { margin: 0 0 12px; font-size: 14px; font-weight: 700; }
 .panel dl { margin: 0; display: flex; flex-direction: column; gap: 9px; }
 .panel dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px dashed #eef1f5; font-size: 12.5px; }

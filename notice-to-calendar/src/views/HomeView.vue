@@ -1,8 +1,10 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
 import ChatWindow from '../components/ChatWindow.vue'
 import CalendarView from '../components/CalendarView.vue'
 import TimelineView from '../components/TimelineView.vue'
+import TimetableView from './TimetableView.vue'
 import { parseText, normalizeDate } from '../modules/parser'
 import { loadSchedules, addSchedule, removeSchedule, updateSchedule } from '../modules/storage'
 // 注意：这里假设你已经把 ics.js 改成了 exporter.js 并实现了图片导出。如果还没改，这行会报错，请告诉我。
@@ -10,9 +12,16 @@ import { exportToImage } from '../modules/exporter'
 import { exportToICS } from '../modules/icsExporter'
 import { showToast } from '../utils/toast'
 
+const route = useRoute()
 const schedules = ref(loadSchedules())
 const selectedDay = ref(null)
-const currentView = ref('calendar')
+// 支持 /?view=timetable 直链（旧 /timetable 路由会重定向到这里）
+const initialView = String(route.query.view || '')
+const currentView = ref(
+  ['calendar', 'timeline', 'list', 'timetable'].includes(initialView)
+    ? initialView
+    : 'calendar'
+)
 const sidebarCollapsed = ref(false) // 新增：控制侧边栏折叠
 const chatWindowRef = ref(null) // 新增：用于向聊天窗口回写提示消息
 const isParsing = ref(false) // 解析中：防重复提交
@@ -191,6 +200,7 @@ const sortedSchedules = computed(() => {
 // 顶部标题随视图切换
 const viewTitle = computed(() => {
   if (currentView.value === 'timeline') return '排期时间线'
+  if (currentView.value === 'timetable') return '我的课表'
   return currentView.value === 'calendar' ? '我的日程' : '所有日程清单'
 })
 </script>
@@ -212,7 +222,7 @@ const viewTitle = computed(() => {
       <nav class="nav" v-if="!sidebarCollapsed">
         <a class="nav-item" :class="{ active: currentView === 'calendar' }" @click="switchView('calendar')">📅 日历视图</a>
         <a class="nav-item" :class="{ active: currentView === 'timeline' }" @click="switchView('timeline')">📊 时间线视图</a>
-        <RouterLink to="/timetable" class="nav-item">🗓️ 课表</RouterLink>
+        <a class="nav-item" :class="{ active: currentView === 'timetable' }" @click="switchView('timetable')">🗓️ 课表</a>
         <a class="nav-item" :class="{ active: currentView === 'list' }" @click="switchView('list')">📋 所有日程</a>
         <a class="nav-item">⚙️ 设置</a>
 
@@ -232,7 +242,7 @@ const viewTitle = computed(() => {
       <header class="main-header">
         <button class="menu-btn" @click="drawerOpen = true" aria-label="打开菜单">☰</button>
         <h1>{{ viewTitle }}</h1>
-        <div class="actions">
+        <div v-if="currentView !== 'timetable'" class="actions">
           <button class="export ghost" @click="handleExportICS">导出日历(.ics)</button>
           <button class="export" @click="handleExport">导出图片</button>
         </div>
@@ -245,6 +255,10 @@ const viewTitle = computed(() => {
 
         <div v-else-if="currentView === 'timeline'" id="timeline-wrapper">
           <TimelineView :schedules="schedules" />
+        </div>
+
+        <div v-else-if="currentView === 'timetable'" class="timetable-wrapper">
+          <TimetableView />
         </div>
 
         <div v-else class="list-view">
@@ -424,7 +438,7 @@ const viewTitle = computed(() => {
   flex: 1; overflow: hidden; background: #fff; border-radius: 12px; padding: 18px;
   border: 1px solid #f0f1f3; box-shadow: 0 2px 8px rgba(0,0,0,0.04);
 }
-#calendar-wrapper, #timeline-wrapper { height: 100%; }
+#calendar-wrapper, #timeline-wrapper, .timetable-wrapper { height: 100%; }
 
 /* 列表视图样式 */
 .list-view { height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }

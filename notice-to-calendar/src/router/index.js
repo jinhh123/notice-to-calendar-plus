@@ -27,10 +27,9 @@ const routes = [
     component: () => import('../views/KickstarterView.vue')
   },
   {
+    // 课表已并入 HomeView 主布局（带侧边栏）；旧直链重定向到首页并切到课表视图
     path: '/timetable',
-    name: 'Timetable',
-    // 课表视图：7 天 × 13 节的网格，独立 localStorage，路由级懒加载
-    component: () => import('../views/TimetableView.vue')
+    redirect: { path: '/', query: { view: 'timetable' } }
   },
   {
     // 兜底：未知路径回首页

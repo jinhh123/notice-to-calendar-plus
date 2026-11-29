@@ -1,9 +1,9 @@
 <script setup>
 /**
- * TimetableView —— 课表视图
+ * TimetableView —— 课表视图（嵌入 HomeView 主布局，带侧边栏）
  *
  * 独立功能：用自己的 localStorage（timetable_courses_v1）存课程，不碰日历数据。
- * 布局：横向滚动容器 + CSS Grid（左侧节次列 + 7 天列），移动端左右滑动看全。
+ * 布局：横向滚动容器 + CSS Grid（左侧节次/时间列 + 7 天列），移动端左右滑动看全。
  */
 import { computed, onMounted, ref } from 'vue'
 import { withAlpha, darken } from '../modules/color'
@@ -13,6 +13,23 @@ const STORAGE_KEY = 'timetable_courses_v1'
 const SECTIONS = Array.from({ length: 13 }, (_, i) => i + 1)
 const WEEKDAYS = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日']
 const PALETTE = ['#1677ff', '#12a150', '#d97706', '#eb2f96', '#722ed1', '#13c2c2']
+
+// 1-13 节的时间映射（按本校作息改这里即可）
+const SECTION_TIMES = [
+  '08:00-08:45',
+  '08:55-09:40',
+  '10:00-10:45',
+  '10:55-11:40',
+  '14:00-14:45',
+  '14:55-15:40',
+  '16:00-16:45',
+  '16:55-17:40',
+  '19:00-19:45',
+  '19:55-20:40',
+  '20:50-21:35',
+  '21:45-22:30',
+  '22:40-23:25'
+]
 
 // 首次进入的硬编码假数据
 const DEFAULT_COURSES = [
@@ -162,12 +179,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="timetable">
-    <div class="pagebar">
-      <RouterLink to="/" class="back-link">← 返回日程</RouterLink>
-      <span class="page-name">课表 · Timetable</span>
-    </div>
-
+  <div class="timetable">
     <!-- 工具栏：周切换 + 导入 -->
     <header class="toolbar">
       <div class="week-switch">
@@ -193,14 +205,15 @@ onMounted(() => {
           {{ day }}
         </div>
 
-        <!-- 节次列 -->
+        <!-- 节次 + 时间（sticky 左列） -->
         <div
           v-for="sec in SECTIONS"
           :key="'sec-' + sec"
           class="section-cell"
           :style="{ gridColumn: 1, gridRow: sec + 1 }"
         >
-          {{ sec }}
+          <span class="section-no">{{ sec }}</span>
+          <span class="section-time">{{ SECTION_TIMES[sec - 1] }}</span>
         </div>
 
         <!-- 空白格子（撑出网格） -->
@@ -257,33 +270,24 @@ onMounted(() => {
         </footer>
       </div>
     </div>
-  </section>
+  </div>
 </template>
 
 <style scoped>
+/* 嵌入 HomeView 的 content-body：填满高度，不再独立全屏 */
 .timetable {
-  height: 100vh;
-  padding: 20px 24px 24px;
-  background: #f5f7fb;
-  color: #1f2328;
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  box-sizing: border-box;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  box-sizing: border-box;
+  color: #1f2328;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-
-.pagebar { display: flex; align-items: center; gap: 10px; max-width: 1200px; margin: 0 auto; width: 100%; }
-.back-link {
-  padding: 7px 14px; font-size: 13px; color: #57606a; background: #fff;
-  border: 1px solid #e6eaf0; border-radius: 9px; text-decoration: none;
-}
-.back-link:hover { color: #1677ff; background: #f2f7ff; }
-.page-name { font-size: 13px; color: #8f959e; }
 
 .toolbar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  max-width: 1200px; margin: 0 auto; width: 100%; flex-wrap: wrap;
+  flex-wrap: wrap; flex-shrink: 0;
 }
 .week-switch { display: flex; align-items: center; gap: 6px; }
 .week-btn {
@@ -312,18 +316,17 @@ onMounted(() => {
   min-height: 0;
   overflow: auto;
   border: 1px solid #e9edf3;
-  border-radius: 14px;
+  border-radius: 12px;
   background: #fff;
-  box-shadow: 0 4px 16px rgba(15, 35, 70, 0.05);
 }
 
 .timetable-grid {
   display: grid;
-  grid-template-columns: 52px repeat(7, minmax(0, 1fr));
+  grid-template-columns: 62px repeat(7, minmax(0, 1fr));
   grid-auto-rows: 56px;
   gap: 1px;
   background: #eef1f5;
-  min-width: 720px;
+  min-width: 740px;
 }
 
 /* 表头吸顶 */
@@ -340,16 +343,39 @@ onMounted(() => {
   font-weight: 600;
   color: #57606a;
 }
-.corner { font-size: 10px; color: #9aa4af; }
 
-/* 节次列 */
+/* 左上角同时吸顶 + 吸左 */
+.corner {
+  left: 0;
+  z-index: 6;
+  font-size: 10px;
+  color: #9aa4af;
+}
+
+/* 左侧节次 + 时间列：横向滑动时固定 */
 .section-cell {
+  position: sticky;
+  left: 0;
+  z-index: 3;
   background: #fbfcfd;
+  border-right: 1px solid #e5eaf1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  gap: 1px;
+  line-height: 1.1;
+  padding: 2px 0;
+}
+.section-no {
+  font-size: 13px;
+  font-weight: 700;
+  color: #57606a;
+}
+.section-time {
+  font-size: 8px;
   color: #9aa4af;
+  white-space: nowrap;
 }
 
 /* 空白格子 */
@@ -363,6 +389,7 @@ onMounted(() => {
   border: 1px solid;
   border-radius: 8px;
   overflow: hidden;
+  min-height: 44px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -427,14 +454,15 @@ onMounted(() => {
 }
 .confirm-btn:hover { background: #0f5fd6; }
 
-@media (max-width: 640px) {
-  .timetable { padding: 14px 12px 18px; }
-  .timetable-grid { min-width: 680px; grid-auto-rows: 52px; }
-  .course { margin: 2px; padding: 5px 6px; }
+@media (max-width: 768px) {
+  .timetable-grid { min-width: 700px; grid-auto-rows: 52px; grid-template-columns: 56px repeat(7, minmax(0, 1fr)); }
+  .section-no { font-size: 12px; }
+  .section-time { font-size: 7.5px; }
+  .course { margin: 2px; padding: 5px 6px; min-height: 40px; }
   .course-name { font-size: 11px; }
   .course-loc { font-size: 9px; }
-  .week-label { min-width: 0; flex: 1; font-size: 12px; }
   .week-switch { flex: 1; }
+  .week-label { min-width: 0; flex: 1; font-size: 12px; }
   .import-btn { flex-shrink: 0; }
 }
 </style>

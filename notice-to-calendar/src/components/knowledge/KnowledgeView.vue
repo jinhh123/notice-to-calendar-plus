@@ -765,15 +765,15 @@ onBeforeUnmount(() => {
       <button class="primary" :disabled="selected.length < 2" @click="openMerge">合并为一张卡片</button>
     </div>
 
-    <div v-if="error && !items.length" class="kv-state kv-error" role="alert">
-      <div class="kv-state-icon">🔌</div>
-      <p class="kv-state-title">{{ error }}</p>
+    <div v-if="error && !items.length" class="kv-state kv-empty" role="alert">
+      <div class="kv-state-icon">📡</div>
+      <p class="kv-state-title">未检测到本地采集端</p>
+      <p class="kv-state-desc">请启动知识库管家。不影响你正常使用日历和破冰功能。</p>
       <ul class="kv-tips">
-        <li>启动本地服务：<code>.\venv\Scripts\python.exe api_server.py</code></li>
-        <li>或双击桌面的「微信知识库管家」→ 一键启动全部</li>
-        <li>接口地址：<a :href="`${API_BASE}/api/knowledge`" target="_blank" rel="noreferrer">{{ API_BASE }}/api/knowledge</a></li>
+        <li>双击桌面「微信知识库管家」→ 一键启动服务</li>
+        <li>或命令行：<code>.\venv\Scripts\python.exe api_server.py</code></li>
       </ul>
-      <button class="kv-retry" @click="loadKnowledge">重新连接</button>
+      <button class="kv-retry" @click="loadKnowledge">重新检测</button>
     </div>
 
     <template v-else>
@@ -793,8 +793,8 @@ onBeforeUnmount(() => {
 
       <div v-else-if="!filtered.length" class="kv-state">
         <div class="kv-state-icon">🗂️</div>
-        <p class="kv-state-title">{{ items.length ? '没找到相关的知识卡片，换个词试试？' : '还没有任何知识条目' }}</p>
-        <p class="kv-state-desc">{{ items.length ? '可以试试标题、正文、分类或标签里的其他关键词。' : '在微信里采集一条记录，刷新即可看到。' }}</p>
+        <p class="kv-state-title">{{ items.length ? '没找到相关的知识卡片' : '暂无采集数据' }}</p>
+        <p class="kv-state-desc">{{ items.length ? '换个关键词，或切换分类试试。' : '在微信里采集一条记录后，刷新即可看到。' }}</p>
       </div>
 
       <div v-else class="kv-grid">
@@ -982,8 +982,8 @@ onBeforeUnmount(() => {
 .kv-selectbar button.primary { color: #fff; background: #1677ff; border-color: #1677ff; }
 .kv-selectbar button:disabled { opacity: 0.45; cursor: not-allowed; }
 .kv-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); max-width: 1200px; margin: 0 auto; }
-.kv-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #fbfcfd; border: 1px solid #e9edf3; border-left: 4px solid var(--accent, #8b949e); border-radius: 13px; box-shadow: 0 4px 12px rgba(0,0,0,0.035); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; box-sizing: border-box; min-width: 0; }
-.kv-card:hover { transform: translateY(-2px); box-shadow: 0 9px 24px rgba(15,35,70,0.08); border-color: #dfe5ee; }
+.kv-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #fbfcfd; border: 1px solid #e9edf3; border-left: 4px solid var(--accent, #8b949e); border-radius: 12px; box-shadow: 0 2px 8px rgba(15, 35, 70, 0.03); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; box-sizing: border-box; min-width: 0; }
+.kv-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(15, 35, 70, 0.06); border-color: #dfe5ee; }
 .kv-card.selected { border-color: #1677ff; box-shadow: 0 0 0 3px rgba(22,119,255,0.12); }
 .kv-card.type-schedule { --accent: #1677ff; --soft: #e8f2ff; }
 .kv-card.type-knowledge { --accent: #12a150; --soft: #e9f8ef; }
@@ -1007,10 +1007,10 @@ onBeforeUnmount(() => {
 .kv-link-badge { color: #1677ff; }
 .kv-open-hint { font-size: 11px; color: #1677ff; opacity: 0; transition: opacity .18s; }
 .kv-card:hover .kv-open-hint { opacity: 1; }
-.kv-state { margin: 24px auto; max-width: 480px; padding: 24px 20px; text-align: center; background: #fff; border: 1px solid #eceef1; border-radius: 14px; }
-.kv-error { background: #fffafa; border-color: #ffe0dc; }
-.kv-state-icon { font-size: 28px; }
-.kv-state-title { margin: 10px 0 6px; font-size: 14px; font-weight: 600; }
+.kv-state { margin: 36px auto; max-width: 480px; padding: 40px 24px; text-align: center; background: #fff; border: 1px solid #e9edf3; border-radius: 16px; box-shadow: 0 6px 20px rgba(15, 35, 70, 0.05); }
+.kv-empty { border-color: #e9edf3; }
+.kv-state-icon { font-size: 40px; line-height: 1; }
+.kv-state-title { margin: 14px 0 8px; font-size: 16px; font-weight: 700; }
 .kv-state-desc { margin: 0; font-size: 12.5px; line-height: 1.7; color: #8f959e; }
 .kv-tips { margin: 12px 0 0; padding-left: 18px; text-align: left; font-size: 12px; line-height: 1.9; color: #6b7684; }
 .kv-tips code { padding: 1px 5px; font-size: 11.5px; background: #f2f4f7; border-radius: 5px; word-break: break-all; }
