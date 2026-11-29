@@ -21,6 +21,12 @@ const routes = [
     component: () => import('../views/ControlView.vue')
   },
   {
+    path: '/kickstarter',
+    name: 'Kickstarter',
+    // 破冰助手：独立任务池 + AI 两分钟启动动作，路由级懒加载
+    component: () => import('../views/KickstarterView.vue')
+  },
+  {
     // 兜底：未知路径回首页
     path: '/:pathMatch(.*)*',
     redirect: '/'
