@@ -8,6 +8,7 @@ import { loadSchedules, addSchedule, removeSchedule, updateSchedule } from '../m
 // 注意：这里假设你已经把 ics.js 改成了 exporter.js 并实现了图片导出。如果还没改，这行会报错，请告诉我。
 import { exportToImage } from '../modules/exporter'
 import { exportToICS } from '../modules/icsExporter'
+import { showToast } from '../utils/toast'
 
 const schedules = ref(loadSchedules())
 const selectedDay = ref(null)
@@ -87,8 +88,8 @@ function handleSave(schedule) {
 }
 
 async function handleExport() {
-  if (!schedules.value.length) return alert('还没有日程可导出')
-  if (currentView.value === 'list') return alert('请切换到日历视图或时间线视图后再导出')
+  if (!schedules.value.length) return showToast('还没有日程可导出', 'error')
+  if (currentView.value === 'list') return showToast('请切换到日历视图或时间线视图后再导出', 'error')
 
   if (currentView.value === 'timeline') {
     await exportTimelineImage()
@@ -142,7 +143,7 @@ async function exportTimelineImage() {
 
 // 导出 .ics：可导入系统日历 / Google Calendar / Outlook，与视图无关
 function handleExportICS() {
-  if (!schedules.value.length) return alert('还没有日程可导出')
+  if (!schedules.value.length) return showToast('还没有日程可导出', 'error')
   exportToICS(schedules.value)
 }
 
@@ -182,8 +183,9 @@ function formatDayTitle(day) {
   return `${Number(m[2])}月${Number(m[3])}日 日程详情`
 }
 
+// id 已改为 UUID，不能再做数字相减排序；addSchedule 用 unshift 保证新数据在前
 const sortedSchedules = computed(() => {
-  return [...schedules.value].sort((a, b) => b.id - a.id)
+  return [...schedules.value]
 })
 
 // 顶部标题随视图切换

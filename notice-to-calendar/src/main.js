@@ -2,20 +2,19 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
 import './style.css'
+import { showToast } from './utils/toast'
 
 createApp(App).use(router).mount('#app')
 
-// Service Worker：新版本接管（controllerchange）时自动刷新，
-// 否则用户会一直看到旧缓存里的 CSS/JS，直到手动关掉应用。
+// Service Worker：新版本接管（controllerchange）时提示刷新，
+// 避免用户一直看到旧缓存里的 CSS/JS。
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  // 首次安装时 clientsClaim 也会触发 controllerchange，那次不应该刷新
+  // 首次安装时 clientsClaim 也会触发 controllerchange，那次不提示
   const hadController = Boolean(navigator.serviceWorker.controller)
-  let refreshing = false
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || refreshing) return
-    refreshing = true
-    window.location.reload()
+    if (!hadController) return
+    showToast('应用已更新，请刷新页面', 'success', 8000)
   })
 
   window.addEventListener('load', () => {

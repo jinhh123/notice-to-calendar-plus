@@ -1,6 +1,7 @@
 // ICS（iCalendar）导出：生成标准 .ics 文本并触发下载
 // 参考 RFC 5545：全天事件用 VALUE=DATE，且 DTEND 为「开区间」（不含当天）
 import { normalizeDate, getBeijingToday } from './parser'
+import { showToast } from '../utils/toast'
 
 const CRLF = '\r\n'
 const PRODID = '-//notice-to-calendar//CN'
@@ -143,7 +144,7 @@ export function exportToICS(schedules) {
   const { ics, count, skipped } = buildICS(schedules)
 
   if (!count) {
-    alert('没有可导出的日程（缺少可识别的日期）')
+    showToast('没有可导出的日程（缺少可识别的日期）', 'error')
     return { count, skipped }
   }
 
@@ -158,10 +159,11 @@ export function exportToICS(schedules) {
   document.body.removeChild(a)
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 
-  alert(
+  showToast(
     skipped
       ? `已导出 ${count} 条日程，另有 ${skipped} 条缺少日期已跳过`
-      : `已导出 ${count} 条日程`
+      : `已导出 ${count} 条日程`,
+    'success'
   )
   return { count, skipped }
 }

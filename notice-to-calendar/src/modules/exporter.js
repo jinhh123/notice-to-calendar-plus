@@ -1,5 +1,6 @@
 // 导出为图片，替代原本的 ICS 导出
 import html2canvas from 'html2canvas'
+import { showToast } from '../utils/toast'
 
 /**
  * 把指定 DOM 节点渲染成 PNG 并触发下载
@@ -9,7 +10,7 @@ import html2canvas from 'html2canvas'
 export async function exportToImage(elementId, fileName = '我的日程.png') {
   const element = document.getElementById(elementId)
   if (!element) {
-    alert('找不到要导出的内容')
+    showToast('找不到要导出的内容', 'error')
     return
   }
 
@@ -31,9 +32,9 @@ export async function exportToImage(elementId, fileName = '我的日程.png') {
     a.click()
     document.body.removeChild(a)
 
-    alert('图片已下载！')
+    showToast('图片已下载！', 'success')
   } catch (err) {
     console.error('导出图片失败:', err)
-    alert('导出失败，请重试')
+    showToast('导出失败，请重试', 'error')
   }
 }

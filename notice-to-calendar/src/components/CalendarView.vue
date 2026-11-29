@@ -1,13 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { normalizeDate, getBeijingToday } from '../modules/parser'
+import { normalizeDate, getBeijingToday, dayNumberToString, weekdayOfDayNumber } from '../modules/parser'
 import { withAlpha, darken } from '../modules/color'
 
 const props = defineProps(['schedules'])
 const emit = defineEmits(['day-click'])
-
-const pad = (n) => String(n).padStart(2, '0')
-const formatDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
 // 全站统一按北京时间判定“今天”，避免半夜跨日
 const todayStr = getBeijingToday()
@@ -62,14 +59,16 @@ const days = computed(() => {
     singleMap.get(key).push(s)
   }
 
-  const firstDay = new Date(currentYear.value, currentMonth.value, 1)
-  const offset = (firstDay.getDay() + 6) % 7 // 周一为一周起点
-  const startDate = new Date(currentYear.value, currentMonth.value, 1 - offset)
+  // 本月 1 号的天序号（北京时间）：与甘特图 TimelineView 一致，废弃本地 new Date 生成格子
+  const monthStartNum = Math.floor(Date.UTC(currentYear.value, currentMonth.value, 1) / 86400000)
+  const offset = weekdayOfDayNumber(monthStartNum) - 1 // 周一为一周起点
+  const startNum = monthStartNum - offset
+  const monthKey = `${currentYear.value}-${String(currentMonth.value + 1).padStart(2, '0')}`
 
   const list = []
   for (let i = 0; i < 42; i++) {
-    const date = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i)
-    const dateStr = formatDate(date)
+    const dayNum = startNum + i
+    const dateStr = dayNumberToString(dayNum)
     const singles = singleMap.get(dateStr) || []
     const durations = durationList.filter(s => dateStr >= s.startDate && dateStr <= s.endDate)
 
@@ -79,8 +78,8 @@ const days = computed(() => {
 
     list.push({
       dateStr,
-      day: date.getDate(),
-      inMonth: date.getMonth() === currentMonth.value,
+      day: Number(dateStr.slice(8, 10)),
+      inMonth: dateStr.slice(0, 7) === monthKey,
       isToday: dateStr === todayStr,
       singles,
       durations,

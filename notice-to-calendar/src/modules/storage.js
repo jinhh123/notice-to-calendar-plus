@@ -8,7 +8,8 @@ export function loadSchedules() {
     if (!raw) return []
     const parsed = JSON.parse(raw)
     // 数据结构被手动改坏时同样不能崩，直接当作空列表
-    return Array.isArray(parsed) ? parsed : []
+    // 数组元素也要校验：过滤掉 null/字符串等非对象，避免渲染层取属性时白屏
+    return Array.isArray(parsed) ? parsed.filter(i => i && typeof i === 'object') : []
   } catch (err) {
     console.warn('本地日程数据读取失败，已降级为空列表:', err)
     return []

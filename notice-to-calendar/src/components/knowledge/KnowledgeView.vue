@@ -21,7 +21,8 @@ const API_BASE = (
 ).replace(/\/+$/, '')
 const API_URL = `${API_BASE}/api/knowledge`
 const REQUEST_TIMEOUT = 8000
-// 本地写操作 Token：放在 .env.local，不提交到仓库
+// 本地写操作 Token：仅用于防止本地 API 被恶意网页跨域调用，不具备前端加密作用。
+// 注意 VITE_ 前缀变量会打包进前端产物，不是密钥，请勿存放真正敏感信息。
 const LOCAL_API_TOKEN = import.meta.env.VITE_LOCAL_API_TOKEN || ''
 
 function writeHeaders(extra = {}) {

@@ -13,6 +13,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 const API_BASE = (
   import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 ).replace(/\/+$/, '')
+// 本地写操作 Token：仅用于防止本地 API 被恶意网页跨域调用，不具备前端加密作用。
+// VITE_ 前缀变量会打包进前端产物，不是密钥，请勿存放真正敏感信息。
 const LOCAL_API_TOKEN = import.meta.env.VITE_LOCAL_API_TOKEN || ''
 
 const status = ref({})

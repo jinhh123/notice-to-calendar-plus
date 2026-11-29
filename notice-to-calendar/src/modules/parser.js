@@ -26,9 +26,10 @@ async function fetchWithTimeout(url, options, timeout = AI_TIMEOUT_MS) {
 function fixDateYear(dateStr) {
   if (!dateStr) return ''
   const currentYear = beijingYear()
-  // 如果 AI 给了 "2023-10-20" 这种格式，强行替换成 2026
-  const match = dateStr.match(/\d{4}-(\d{2})-(\d{2})/)
-  if (match) {
+  // 只有 AI 识别出的年份明显早于当前年（如 2023），才替换成当前年；
+  // 若是当前年或未来年（如跨年的次年 1 月），保留 AI 年份，避免错归到今年
+  const match = dateStr.match(/(\d{4})-(\d{2})-(\d{2})/)
+  if (match && Number(match[1]) < currentYear) {
     return `${currentYear}-${match[1]}-${match[2]}`
   }
   return dateStr
@@ -70,7 +71,8 @@ export async function parseText(text) {
     result.color = getRandomColor()
 
     // 补齐字段并修复年份
-    if (!result.items) result.items = []
+    // items 必须是数组：AI 可能返回非空字符串，下游 .join() 会抛错，这里统一收敛
+    if (!Array.isArray(result.items)) result.items = result.items ? [result.items] : []
     if (result.isImportant === undefined) result.isImportant = false
     if (result.isDuration === undefined) result.isDuration = false
     
@@ -216,8 +218,8 @@ function beijingDayNumber(date = new Date()) {
   return Math.floor((date.getTime() + BEIJING_OFFSET_MS) / ONE_DAY_MS)
 }
 
-// 天序号转 YYYY-MM-DD
-function dayNumberToString(dayNumber) {
+// 天序号转 YYYY-MM-DD（导出给日历组件复用，避免各组件各自用本地时区算日期）
+export function dayNumberToString(dayNumber) {
   const d = new Date(dayNumber * ONE_DAY_MS)
   const y = d.getUTCFullYear()
   const m = String(d.getUTCMonth() + 1).padStart(2, '0')
@@ -236,7 +238,7 @@ export function getBeijingToday(date = new Date()) {
 }
 
 // 天序号对应的星期几（周一=1 … 周日=7）
-function weekdayOfDayNumber(dayNumber) {
+export function weekdayOfDayNumber(dayNumber) {
   const dow = new Date(dayNumber * ONE_DAY_MS).getUTCDay()
   return dow === 0 ? 7 : dow
 }
