@@ -2,23 +2,37 @@
 /**
  * 破冰助手（Kickstarter）
  *
- * 独立功能：只用自己的 localStorage，不读写日历的 notice_schedules。
+ * 独立功能：只用自己的 localStorage / sessionStorage，不读写日历的 notice_schedules。
  * 目标：面对长周期任务（高数复习 / ACM 刷题 / 雅思备考）没有动力时，
- * 让 AI 给出一个「2 分钟内能完成的物理动作」+ 一句鼓励。
+ * 让 AI 给出一个「纯物理、2 分钟内能完成」的动作 + 一句鼓励。
  */
 import { computed, onMounted, ref } from 'vue'
 
 const STORAGE_KEY = 'kickstarter_tasks_v1'
+const STREAK_KEY = 'kickstarter_streak_v1'
+const RESULT_KEY = 'kickstarter_last_result_v1'
 const MAX_TASKS = 50
-const AI_TIMEOUT_MS = 8000
+const AI_TIMEOUT_MS = 12000
+const MAX_ACTION_LEN = 40
 
 const tasks = ref([])
 const input = ref('')
 const loading = ref(false)
 const result = ref(null) // { task, action, cheer, fallback }
 const error = ref('')
+const streak = ref({ lastDate: '', streak: 0 })
 
 const canStart = computed(() => tasks.value.length > 0 && !loading.value)
+
+// ------------------------------------------------------------------ 日期工具
+/** 本地时间 YYYY-MM-DD（offsetDays=-1 即昨天） */
+function dateStr(offsetDays = 0) {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
 
 // ------------------------------------------------------------------ 任务池
 function loadTasks() {
@@ -44,7 +58,8 @@ function saveTasks() {
 function addTask() {
   const value = input.value.trim()
   if (!value) return
-  if (tasks.value.includes(value)) {
+  // trim + 忽略大小写去重
+  if (tasks.value.some(t => t.toLowerCase() === value.toLowerCase())) {
     error.value = '这个任务已经在池子里了'
     return
   }
@@ -63,24 +78,89 @@ function removeTask(index) {
   saveTasks()
 }
 
-// ------------------------------------------------------------------ AI 破冰
-const SYSTEM_PROMPT = `你是一个"破冰教练"。用户面对一个长周期大任务（例如高数复习、ACM 刷题、雅思备考），现在完全没有动力。
+// ------------------------------------------------------------------ 连续天数
+function loadStreak() {
+  try {
+    const raw = localStorage.getItem(STREAK_KEY)
+    const data = raw ? JSON.parse(raw) : null
+    if (data && typeof data === 'object' && typeof data.streak === 'number') {
+      return { lastDate: String(data.lastDate || ''), streak: data.streak }
+    }
+  } catch {
+    // 损坏数据当作未开始
+  }
+  return { lastDate: '', streak: 0 }
+}
 
-请给出一个【2 分钟内就能完成的、具体的物理动作】来帮用户启动。要求：
-1. 必须是物理动作，绝对不要说"看书""复习""练习""制定计划"这种宽泛建议；
-2. 必须具体到可以立刻执行（例如："把高数书翻到第 40 页，用红笔圈出例题 1"）；
-3. 不需要购买任何东西，不需要打开电脑软件，不需要别人配合；
-4. 再配一句不超过 20 字的鼓励，语气轻松，不要说教。
+function saveStreak() {
+  try {
+    localStorage.setItem(STREAK_KEY, JSON.stringify(streak.value))
+  } catch {
+    // 忽略
+  }
+}
+
+function markDone() {
+  const today = dateStr(0)
+  if (streak.value.lastDate === today) {
+    error.value = '今天已经打过卡啦，明天再来'
+    return
+  }
+  // 昨天打过卡则 +1，否则从 1 重新开始
+  const next = streak.value.lastDate === dateStr(-1) ? streak.value.streak + 1 : 1
+  streak.value = { lastDate: today, streak: next }
+  saveStreak()
+  error.value = ''
+}
+
+// ------------------------------------------------------------------ 结果持久化
+function saveResult() {
+  try {
+    if (result.value) {
+      sessionStorage.setItem(RESULT_KEY, JSON.stringify(result.value))
+    } else {
+      sessionStorage.removeItem(RESULT_KEY)
+    }
+  } catch {
+    // 忽略
+  }
+}
+
+function loadResult() {
+  try {
+    const raw = sessionStorage.getItem(RESULT_KEY)
+    if (!raw) return null
+    const data = JSON.parse(raw)
+    return data && data.action ? data : null
+  } catch {
+    return null
+  }
+}
+
+// ------------------------------------------------------------------ AI 破冰
+const SYSTEM_PROMPT = `你是一个"破冰教练"。用户面对一个长周期大任务（例如高数复习、ACM 刷题、雅思备考），现在完全没有动力，一坐下来就想逃避。
+
+请给出一个【纯物理动作】来帮用户"先让身体动起来"。要求：
+1. 必须是纯物理动作，完全不需要动脑：不写字、不思考、不做计划、不回忆、不做题、不制定目标；
+2. 动作要在 2 分钟内完成，具体到可以立刻执行，不要说"看书""复习""练习"这种宽泛建议；
+3. 不需要购买或安装任何东西，不需要别人配合；
+4. 动作可以和大任务沾边，但门槛必须极低。参考示例：
+   - 把手机倒扣在桌子上
+   - 喝一口水
+   - 把高数书翻到第 100 页
+   - 打开 IDE 并新建一个文件
+   - 站起来伸个懒腰
+5. 再配一句不超过 20 字的鼓励，语气轻松，不要说教。
 
 只返回 JSON，格式固定：
 {"action": "具体动作", "cheer": "鼓励语"}`
 
 const FALLBACK_ACTIONS = [
-  t => `把和「${t}」相关的资料打开，翻到昨天停下的那一页。`,
-  t => `在纸上写一句「${t}」今天最小的目标，只写一句。`,
-  t => `把手机调成静音，放到伸手够不到的地方，计时 2 分钟。`,
-  t => `拿出笔，在「${t}」的资料上圈出一个你最先要解决的点。`,
-  t => `站起来喝口水，回来把桌面只留下「${t}」要用的东西。`
+  () => `把手机倒扣在桌子上，屏幕朝下。`,
+  () => `喝一口水，然后深呼吸三次。`,
+  t => `把和「${t}」相关的书翻到第 100 页。`,
+  () => `打开 IDE，新建一个空文件。`,
+  () => `站起来伸个懒腰，再坐下。`
 ]
 
 function fallbackResult(task) {
@@ -88,18 +168,30 @@ function fallbackResult(task) {
   return { task, action, cheer: '先动两分钟，剩下的交给惯性。', fallback: true }
 }
 
-async function startIcebreaker() {
-  if (!tasks.value.length) {
-    error.value = '任务池是空的，先添加一个任务吧'
-    return
+/** 兼容 AI 返回 ```json ... ``` 包裹的情况 */
+function parseAiJson(content) {
+  try {
+    return JSON.parse(content)
+  } catch {
+    const match = String(content).match(/\{[\s\S]*\}/)
+    if (!match) throw new Error('AI 返回不是 JSON')
+    return JSON.parse(match[0])
   }
-  if (loading.value) return
+}
 
+/** 空值 / 过长（判定为宽泛建议）都视为无效，交给兜底 */
+function normalizeAction(raw) {
+  const text = String(raw || '').trim()
+  if (!text) throw new Error('AI 未返回 action')
+  if (text.length > MAX_ACTION_LEN) throw new Error('AI 动作过长，判定为宽泛建议')
+  return text
+}
+
+async function requestAction(task) {
+  if (loading.value) return
   loading.value = true
   error.value = ''
-  result.value = null
 
-  const task = tasks.value[Math.floor(Math.random() * tasks.value.length)]
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS)
 
@@ -125,27 +217,47 @@ async function startIcebreaker() {
     const content = data?.choices?.[0]?.message?.content
     if (!content) throw new Error('AI 返回为空')
 
-    const parsed = JSON.parse(content)
-    if (!parsed.action) throw new Error('AI 未返回 action')
+    const parsed = parseAiJson(content)
+    const action = normalizeAction(parsed.action)
 
     result.value = {
       task,
-      action: String(parsed.action),
-      cheer: String(parsed.cheer || '先动起来，就已经赢了一半。'),
+      action,
+      cheer: String(parsed.cheer || '先动起来，就已经赢了一半。').slice(0, 30),
       fallback: false
     }
   } catch (err) {
-    // 网络/超时/格式错误一律本地兜底，保证按钮永远有反馈
+    // 网络/超时/格式/过长一律本地兜底，保证按钮永远有反馈
     console.warn('破冰 AI 调用失败，已降级本地动作:', err)
     result.value = fallbackResult(task)
   } finally {
     clearTimeout(timer)
     loading.value = false
+    saveResult()
   }
+}
+
+/** 巨大按钮：随机抽任务 */
+async function startIcebreaker() {
+  if (!tasks.value.length) {
+    error.value = '任务池是空的，先添加一个任务吧'
+    return
+  }
+  const task = tasks.value[Math.floor(Math.random() * tasks.value.length)]
+  await requestAction(task)
+}
+
+/** 换一个：锁定当前任务，只换动作 */
+async function refreshAction() {
+  const task = result.value?.task
+  if (!task) return
+  await requestAction(task)
 }
 
 onMounted(() => {
   tasks.value = loadTasks()
+  streak.value = loadStreak()
+  result.value = loadResult()
 })
 </script>
 
@@ -154,11 +266,12 @@ onMounted(() => {
     <div class="pagebar">
       <RouterLink to="/" class="back-link">← 返回日程</RouterLink>
       <span class="page-name">破冰助手 · Kickstarter</span>
+      <span v-if="streak.streak > 0" class="streak-badge">🔥 已连续启动 {{ streak.streak }} 天</span>
     </div>
 
     <header class="hero">
       <h1>不想开始？先动两分钟。</h1>
-      <p class="hero-sub">把最近的大任务丢进池子，让 AI 给你一个「2 分钟就能做完」的物理动作。</p>
+      <p class="hero-sub">把最近的大任务丢进池子，让 AI 给你一个「2 分钟就能做完」的纯物理动作。</p>
     </header>
 
     <!-- 输入区 -->
@@ -193,18 +306,22 @@ onMounted(() => {
       </ul>
     </div>
 
-    <!-- AI 结果 -->
-    <transition name="fade">
-      <div v-if="result" class="card result-card">
-        <div class="result-task">🎯 {{ result.task }}</div>
-        <div class="result-action">{{ result.action }}</div>
-        <div class="result-cheer">{{ result.cheer }}</div>
-        <div v-if="result.fallback" class="result-tip">（网络不给力，先用一个本地小动作顶上）</div>
-      </div>
-    </transition>
+    <!-- 吸底：结果卡片 + 巨大按钮 -->
+    <div class="bottom-dock">
+      <transition name="fade">
+        <div v-if="result" class="card result-card">
+          <div class="result-task">🎯 {{ result.task }}</div>
+          <div class="result-action">{{ result.action }}</div>
+          <div class="result-cheer">{{ result.cheer }}</div>
+          <div v-if="result.fallback" class="result-tip">（网络不给力，先用一个本地小动作顶上）</div>
 
-    <!-- 巨大启动按钮 -->
-    <div class="action-wrap">
+          <div class="result-actions">
+            <button class="ghost-btn" :disabled="loading" @click="refreshAction">换一个</button>
+            <button class="done-btn" @click="markDone">✅ 我做到了</button>
+          </div>
+        </div>
+      </transition>
+
       <button class="start-btn" :disabled="!canStart" @click="startIcebreaker">
         {{ loading ? '正在想一个动作…' : '我今天没动力，帮我启动' }}
       </button>
@@ -215,7 +332,7 @@ onMounted(() => {
 <style scoped>
 .kickstarter {
   min-height: 100vh;
-  padding: 20px 24px 40px;
+  padding: 20px 24px 0;
   background: #f5f7fb;
   color: #1f2328;
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -232,6 +349,11 @@ onMounted(() => {
 }
 .back-link:hover { color: #1677ff; background: #f2f7ff; }
 .page-name { font-size: 13px; color: #8f959e; }
+.streak-badge {
+  margin-left: auto; padding: 4px 10px; font-size: 12px;
+  color: #9a5b00; background: #fff8e8; border: 1px solid #ffe2ad; border-radius: 999px;
+  white-space: nowrap;
+}
 
 .hero { max-width: 820px; margin: 0 auto; width: 100%; }
 .hero h1 { margin: 0; font-size: 26px; font-weight: 750; letter-spacing: -0.02em; }
@@ -278,15 +400,46 @@ onMounted(() => {
 }
 .remove-btn:hover { background: #ffe9e6; }
 
+/* 吸底容器：结果卡片 + 巨大按钮 */
+.bottom-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  max-width: 820px;
+  margin: 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(245, 247, 251, 0) 0%, #f5f7fb 20%, #f5f7fb 100%);
+}
+
 .result-card { border-color: #cfe3ff; background: linear-gradient(180deg, #f7fbff, #ffffff); }
 .result-task { font-size: 12px; color: #1677ff; font-weight: 600; }
-.result-action { margin-top: 8px; font-size: 20px; line-height: 1.5; font-weight: 700; color: #1f2328; }
+.result-action { margin-top: 8px; font-size: 20px; line-height: 1.5; font-weight: 700; color: #1f2328; word-break: break-word; }
 .result-cheer { margin-top: 10px; font-size: 13px; color: #6b7684; }
 .result-tip { margin-top: 8px; font-size: 11px; color: #9aa4af; }
 
-.action-wrap { max-width: 820px; margin: 4px auto 0; width: 100%; }
+.result-actions { display: flex; gap: 8px; margin-top: 12px; }
+.ghost-btn {
+  padding: 8px 16px; font-size: 13px; color: #1677ff; background: #f2f7ff;
+  border: 1px solid #d6e6ff; border-radius: 10px; cursor: pointer; font-family: inherit;
+  transition: background 0.15s ease;
+}
+.ghost-btn:hover:not(:disabled) { background: #e8f2ff; }
+.ghost-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.done-btn {
+  padding: 8px 16px; font-size: 13px; color: #fff; background: #12a150;
+  border: none; border-radius: 10px; cursor: pointer; font-family: inherit;
+  box-shadow: 0 4px 12px rgba(18, 161, 80, 0.24);
+  transition: background 0.15s ease;
+}
+.done-btn:hover { background: #0f8a45; }
+
 .start-btn {
-  width: 100%; padding: 26px 20px;
+  width: 100%; padding: 24px 20px;
   font-size: 22px; font-weight: 800; letter-spacing: 0.02em;
   color: #fff; border: none; border-radius: 18px; cursor: pointer; font-family: inherit;
   background: linear-gradient(135deg, #1677ff 0%, #12a150 100%);
@@ -301,9 +454,10 @@ onMounted(() => {
 .fade-enter-from, .fade-leave-to { opacity: 0; transform: translateY(8px); }
 
 @media (max-width: 640px) {
-  .kickstarter { padding: 14px 12px 28px; }
+  .kickstarter { padding: 14px 12px 0; }
   .hero h1 { font-size: 21px; }
-  .start-btn { padding: 22px 16px; font-size: 18px; }
+  .start-btn { padding: 20px 16px; font-size: 18px; }
   .result-action { font-size: 17px; }
+  .streak-badge { font-size: 11px; padding: 3px 8px; }
 }
 </style>
