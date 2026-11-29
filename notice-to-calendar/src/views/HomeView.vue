@@ -212,6 +212,7 @@ const viewTitle = computed(() => {
       <nav class="nav" v-if="!sidebarCollapsed">
         <a class="nav-item" :class="{ active: currentView === 'calendar' }" @click="switchView('calendar')">📅 日历视图</a>
         <a class="nav-item" :class="{ active: currentView === 'timeline' }" @click="switchView('timeline')">📊 时间线视图</a>
+        <RouterLink to="/timetable" class="nav-item">🗓️ 课表</RouterLink>
         <a class="nav-item" :class="{ active: currentView === 'list' }" @click="switchView('list')">📋 所有日程</a>
         <a class="nav-item">⚙️ 设置</a>
 

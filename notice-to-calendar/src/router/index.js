@@ -27,6 +27,12 @@ const routes = [
     component: () => import('../views/KickstarterView.vue')
   },
   {
+    path: '/timetable',
+    name: 'Timetable',
+    // 课表视图：7 天 × 13 节的网格，独立 localStorage，路由级懒加载
+    component: () => import('../views/TimetableView.vue')
+  },
+  {
     // 兜底：未知路径回首页
     path: '/:pathMatch(.*)*',
     redirect: '/'
