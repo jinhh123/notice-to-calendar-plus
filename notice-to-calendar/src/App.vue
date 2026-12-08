@@ -19,6 +19,7 @@ import {
   loadUserId,
   setUserId,
   getUserId,
+  getLegacyUserId,
   clearUser,
   scopedKey,
   MIN_PASSWORD_LENGTH
@@ -286,6 +287,28 @@ function hasPending() {
   }
 }
 
+/**
+ * v0.4 → v0.5 数据迁移：userId 从 8 位哈希改成 12 位，本地 key 前缀随之改变。
+ * 把旧前缀下的数据复制到新前缀（新 key 已存在时不覆盖，避免冲掉云端刚拉下来的数据）。
+ */
+function migrateUserIdData(oldId, newId) {
+  if (!oldId || !newId || oldId === newId) return
+  try {
+    const oldPrefix = `${oldId}_`
+    const newPrefix = `${newId}_`
+    Object.keys(localStorage)
+      .filter(key => key.startsWith(oldPrefix))
+      .forEach((key) => {
+        const targetKey = newPrefix + key.slice(oldPrefix.length)
+        if (!localStorage.getItem(targetKey)) {
+          localStorage.setItem(targetKey, localStorage.getItem(key))
+        }
+      })
+  } catch {
+    // 忽略
+  }
+}
+
 /** 首次登录时，把历史数据迁移到当前 userId 名下 */
 function migrateLegacySchedules() {
   try {
@@ -432,8 +455,12 @@ async function handleLogin() {
     const userId = await getUserId(name, password)
     if (!userId) throw new Error('生成用户标识失败')
 
+    // v0.4 的 8 位 userId：仅用于把旧本地数据迁移到新前缀
+    const legacyId = await getLegacyUserId(name, password)
+
     setNickname(name)
     setUserId(userId)
+    migrateUserIdData(legacyId, userId)
     migrateLegacySchedules()
 
     nickname.value = getNickname()

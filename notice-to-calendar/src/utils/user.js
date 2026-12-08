@@ -151,6 +151,20 @@ export async function getUserId(nickname, password) {
   return `${slug}_${digest.slice(0, 12)}`
 }
 
+/**
+ * 旧版 userId（8 位哈希）：仅用于把 v0.4 的本地数据迁移到 v0.5。
+ * ⚠️ 不要在新代码里使用。
+ */
+export async function getLegacyUserId(nickname, password) {
+  const name = String(nickname || '').trim()
+  const pwd = String(password || '')
+  if (!name || pwd.length < MIN_PASSWORD_LENGTH) return ''
+
+  const slug = await slugifyNickname(name)
+  const digest = await hashToHex(`${name}_${pwd}`)
+  return `${slug}_${digest.slice(0, 8)}`
+}
+
 /** 切换/退出用户：清当前身份，业务数据按昵称保留，可随时切回 */
 export function clearUser() {
   setNickname('')
