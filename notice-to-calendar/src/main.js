@@ -18,8 +18,15 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   })
 
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
-      console.warn('Service Worker 注册失败:', err)
-    })
+    navigator.serviceWorker
+      // updateViaCache: 'none' —— sw.js 本身不走 HTTP 缓存，发版后能立刻发现新版本
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => {
+        // 主动检查一次更新，避免用户长期挂着页面一直用旧 chunk
+        registration.update().catch(() => {})
+      })
+      .catch((err) => {
+        console.warn('Service Worker 注册失败:', err)
+      })
   })
 }

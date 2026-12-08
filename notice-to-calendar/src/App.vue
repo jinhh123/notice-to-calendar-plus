@@ -61,6 +61,8 @@ const showInstallHint = ref(false)
 let deferredPrompt = null
 
 function onBeforeInstall(event) {
+  // 延迟安装横幅：先存事件，用户点「添加」时再调用 prompt()。
+  // Chrome 控制台的 "preventDefault() called..." 是预期提示，不是报错。
   event.preventDefault()
   deferredPrompt = event
   showInstallHint.value = true
