@@ -144,6 +144,59 @@ function stripTimeText(raw) {
     .replace(/[，,。；;：:、！!？?\s]+/g, '')
 }
 
+// 标题提取：优先「关于X的通知」→「召开/举办 X」→ 事件词 → 去时间文本
+function extractLocalTitle(text) {
+  const about = text.match(/关于([^，,。；;]{2,20})的通知/)
+  if (about) return about[1].trim()
+
+  const hold = text.match(/(?:召开|举办|举行|开展|组织|安排)\s*([^，,。；;]{2,12})/)
+  if (hold) {
+    const cleaned = hold[1]
+      .replace(/(请|带|记得|务必|准时|注意|要求).*$/, '')
+      .trim()
+    if (cleaned) return cleaned.slice(0, 12)
+  }
+
+  const event = text.match(/([\u4e00-\u9fa5A-Za-z]{2,8}(?:班会|会议|例会|讲座|报告会|活动|考试|答辩|面试|比赛|培训|宣讲|座谈|典礼|演出|晚会|课程))/)
+  if (event) return event[1]
+
+  const stripped = stripTimeText(text)
+  return stripped.slice(0, 12) || '未命名日程'
+}
+
+// 时间提取：日期片段 + 时间段，拼成「下周三 12月16日 14:00-15:00」
+function extractLocalTime(text) {
+  const dateParts = []
+  const dateRe = /((?:下下|下|这|本)?\s*(?:周|星期|礼拜)[一二三四五六日天1-7]|\d{1,2}\s*月\s*\d{1,2}\s*[日号]?|今天|明天|后天|大后天)/g
+  let m
+  while ((m = dateRe.exec(text)) !== null) {
+    const part = m[1].replace(/\s+/g, '')
+    if (!dateParts.includes(part)) dateParts.push(part)
+  }
+
+  const range = text.match(/(\d{1,2}[:：]\d{2})\s*[-—~至到]\s*(\d{1,2}[:：]\d{2})/)
+  const pieces = []
+  if (dateParts.length) pieces.push(dateParts.join(' '))
+
+  if (range) {
+    pieces.push(`${range[1]}-${range[2]}`)
+  } else {
+    const single = text.match(/(上午|下午|中午|晚上|凌晨|早上|傍晚)?\s*(\d{1,2})\s*[点:：]\s*(\d{1,2})?\s*分?/)
+    if (single && single[0].trim()) pieces.push(single[0].trim())
+  }
+
+  return pieces.join(' ')
+}
+
+// 地点提取：优先「在/于 X 场所」，并带上房间号
+function extractLocalLocation(text) {
+  const pattern = /(?:在|于)\s*([^，,。；;]{2,24}(?:报告厅|图书馆|教学楼|体育馆|会议室|教室|礼堂|操场|食堂|宿舍|楼|室|厅|馆|场)\s*(?:[A-Za-z]?-?\d{1,4})?)/
+  const fallback = /([^，,。；;\s]{2,24}(?:报告厅|图书馆|教学楼|体育馆|会议室|教室|礼堂|操场|食堂|宿舍|楼|室|厅|馆|场)\s*(?:[A-Za-z]?-?\d{1,4})?)/
+
+  const match = text.match(pattern) || text.match(fallback)
+  return match ? match[1].trim() : ''
+}
+
 // 本地正则解析（备用方案）
 function localFallbackParse(text) {
   const normalized = String(text || '')
@@ -171,31 +224,18 @@ function localFallbackParse(text) {
     result.endDate = `${currentYear}-${endM}-${endD}`
     result.time = `${durationMatch[1]}月${durationMatch[2]}日-${endM}月${endD}日`
   } else {
-    const timePatterns = [
-      /(\d{1,2}月\d{1,2}日[^\s，,。；;]*)/,
-      /((?:下下|下|这|本)?\s*(?:周|星期|礼拜)[一二三四五六日天1-7][^\s，,。；;]*)/,
-      /(\d{1,2}\s*天(?:之?后|以后)[^\s，,。；;]*)/,
-      /(明天[^\s，,。；;]*)/,
-      /(今天[^\s，,。；;]*)/,
-      /(\d{1,2}[:：]\d{2})/
-    ]
-    for (const p of timePatterns) {
-      const m = text.match(p)
-      if (m) { result.time = m[1]; break }
-    }
+    // 不再只取第一个片段：日期 + 时间段一起拼，避免只剩「下周三」
+    result.time = extractLocalTime(text)
   }
 
-  const titleMatch = text.match(/(关于[^的]{2,20}的通知)/)
-  if (titleMatch) {
-    result.title = titleMatch[1]
-  } else {
-    // 先把时间片段剔除，再截断，避免标题变成「10月15日下午2点」
-    const stripped = stripTimeText(text)
-    result.title = stripped.slice(0, 10) || '未命名日程'
-  }
+  result.title = extractLocalTitle(text)
+  result.location = extractLocalLocation(text)
 
-  const locMatch = text.match(/([^\s，,。；;]{2,15}(报告厅|图书馆|教学楼|体育馆|会议室|楼|室|厅|馆|场))/)
-  if (locMatch) result.location = locMatch[1]
+  // 单日日程也补 startDate，保证日历能正确定位
+  if (!result.startDate) {
+    const d = normalizeDate(result.time || text)
+    if (d) result.startDate = d
+  }
 
   const itemMatches = text.match(/带([^\s，,。；;]+)/g)
   if (itemMatches) result.items = itemMatches.map(s => s.replace(/^带/, ''))

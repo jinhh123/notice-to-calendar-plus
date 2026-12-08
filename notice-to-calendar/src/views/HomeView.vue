@@ -5,7 +5,13 @@ import ChatWindow from '../components/ChatWindow.vue'
 import CalendarView from '../components/CalendarView.vue'
 import TimelineView from '../components/TimelineView.vue'
 import TimetableView from './TimetableView.vue'
-import { parseText, normalizeDate } from '../modules/parser'
+import {
+  parseText,
+  normalizeDate,
+  getBeijingToday,
+  dayNumberToString,
+  weekdayOfDayNumber
+} from '../modules/parser'
 import { loadSchedules, addSchedule, removeSchedule, updateSchedule, saveSchedules } from '../modules/storage'
 // 注意：这里假设你已经把 ics.js 改成了 exporter.js 并实现了图片导出。如果还没改，这行会报错，请告诉我。
 import { exportToImage } from '../modules/exporter'
@@ -102,12 +108,38 @@ async function handleSend(text, fallbackStartDate = '') {
   }
 }
 
-const SAMPLE_TEXT = '12月15日下午3点在教学楼A101开班会，记得带笔记本'
+/** 生成一个「下周三」的完整示例（动态日期，不会过期） */
+function buildSampleText() {
+  const today = getBeijingToday()
+  const [y, m, d] = today.split('-').map(Number)
+  const todayNum = Math.floor(Date.UTC(y, m - 1, d) / 86400000)
+  const weekday = weekdayOfDayNumber(todayNum)
 
-/** 首次使用引导：直接跑一遍示例，让用户看到效果 */
-async function trySample() {
-  if (isParsing.value) return
-  await handleSend(SAMPLE_TEXT)
+  // 下一个周三（今天是周三时取 7 天后）
+  let diff = (3 - weekday + 7) % 7
+  if (diff === 0) diff = 7
+
+  const dateStr = dayNumberToString(todayNum + diff)
+  const [, mm, dd] = dateStr.split('-')
+
+  return `通知：下周三（${Number(mm)}月${Number(dd)}日）下午 14:00-15:00，在图书馆一楼报告厅召开班会，请带好笔记本。`
+}
+
+/** 首次使用引导：只填入输入框，绝不自动发送（避免污染数据） */
+function trySample() {
+  const sample = buildSampleText()
+
+  if (window.matchMedia('(max-width: 768px)').matches) {
+    // 手机端：打开底部抽屉，填入示例
+    openQuickAdd()
+    quickText.value = sample
+  } else {
+    // 桌面端：展开侧边栏（如果折叠），填入聊天框
+    if (sidebarCollapsed.value) sidebarCollapsed.value = false
+    chatWindowRef.value?.setText(sample)
+  }
+
+  showToast('已填入示例，点「发送」试试', 'info', 3500)
 }
 
 /** 移动端抽屉：录入成功才收起 */
@@ -420,9 +452,7 @@ const viewTitle = computed(() => {
               <div class="first-guide-icon">👋</div>
               <h3>把群里的通知变成日程</h3>
               <p>把通知文本粘贴到输入框，点「发送」，就能自动变成日程。</p>
-              <button class="first-guide-btn" type="button" :disabled="isParsing" @click="trySample">
-                {{ isParsing ? '解析中…' : '试试示例' }}
-              </button>
+              <button class="first-guide-btn" type="button" @click="trySample">试试示例</button>
             </div>
           </div>
         </div>
@@ -494,6 +524,7 @@ const viewTitle = computed(() => {
           :disabled="isParsing || !quickText.trim()"
           @click="handleQuickSend"
         >
+          <span v-if="isParsing" class="spinner"></span>
           {{ isParsing ? '解析中…' : '发送' }}
         </button>
       </div>
@@ -882,6 +913,20 @@ const viewTitle = computed(() => {
   box-shadow: 0 6px 18px rgba(22, 119, 255, 0.28);
 }
 .sheet-send:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+.sheet-send .spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: sheet-spin 0.8s linear infinite;
+}
+@keyframes sheet-spin {
+  to { transform: rotate(360deg); }
+}
 
 /* 当天无日程 */
 .empty-day {

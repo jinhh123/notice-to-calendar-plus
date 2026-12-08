@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 
 const props = defineProps({
   parsing: { type: Boolean, default: false } // 父组件正在解析
@@ -8,6 +8,7 @@ const emit = defineEmits(['send'])
 const text = ref('')
 const messages = ref([])
 const isLoading = ref(false) // 请求进行中：禁用发送，防止狂点重复添加
+const textareaRef = ref(null)
 
 function setLoading(value) {
   isLoading.value = !!value
@@ -18,7 +19,18 @@ function addAiMessage(content) {
   messages.value.push({ role: 'ai', content })
 }
 
-defineExpose({ addAiMessage, setLoading })
+/** 供父组件调用：只填入输入框，不触发发送 */
+function setText(content) {
+  text.value = String(content || '')
+  nextTick(() => {
+    const el = textareaRef.value
+    if (!el) return
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  })
+}
+
+defineExpose({ addAiMessage, setLoading, setText })
 
 function handleSend() {
   // 父组件在解析中，或自身已上锁，一律忽略
@@ -48,11 +60,14 @@ function handleSend() {
     </div>
     <div class="input-row">
       <textarea
+        ref="textareaRef"
         v-model="text"
         placeholder="粘贴通知文本…"
         rows="3"
+        @keydown.ctrl.enter="handleSend"
       ></textarea>
       <button :disabled="parsing || isLoading" @click="handleSend">
+        <span v-if="parsing || isLoading" class="spinner"></span>
         {{ parsing || isLoading ? '解析中…' : '发送' }}
       </button>
     </div>
@@ -91,6 +106,22 @@ button {
 button:not(:disabled):hover { background: #0e5fd8; box-shadow: 0 4px 12px rgba(22,119,255,0.3); transform: translateY(-1px); }
 button:not(:disabled):active { transform: translateY(0); }
 button:disabled { opacity: 0.6; cursor: not-allowed; box-shadow: none; transform: none; }
+
+/* 加载中转圈，避免用户以为卡死又连点 */
+.spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: chat-spin 0.8s linear infinite;
+}
+@keyframes chat-spin {
+  to { transform: rotate(360deg); }
+}
 
 /* ================= 移动端适配 ================= */
 @media (max-width: 768px) {
