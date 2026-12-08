@@ -10,7 +10,7 @@
  *   3. 业务写完本地后 dispatch 'kb:data-changed'，这里防抖 2 秒推送云端；
  *   4. 任何同步失败只提示「离线模式」，绝不影响页面使用。
  */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { showToast } from './utils/toast'
 import {
@@ -42,6 +42,44 @@ let pushTimer = null
 let retryTimer = null
 let applyingRemote = false
 let lastPullAt = 0
+
+// ------------------------------------------------------------------ 同步状态指示
+const syncState = ref('idle') // idle / syncing / online / offline
+const syncIcon = computed(() => {
+  if (syncState.value === 'syncing') return '🔄'
+  if (syncState.value === 'offline') return '⚡'
+  return '☁️'
+})
+const syncLabel = computed(() => {
+  if (syncState.value === 'syncing') return '正在同步…'
+  if (syncState.value === 'offline') return '离线模式，数据已存本地'
+  return '已同步'
+})
+
+// ------------------------------------------------------------------ PWA 安装
+const showInstallHint = ref(false)
+let deferredPrompt = null
+
+function onBeforeInstall(event) {
+  event.preventDefault()
+  deferredPrompt = event
+  showInstallHint.value = true
+}
+
+async function installPwa() {
+  if (!deferredPrompt) {
+    showInstallHint.value = false
+    return
+  }
+  deferredPrompt.prompt()
+  try {
+    await deferredPrompt.userChoice
+  } catch {
+    // 用户取消，忽略
+  }
+  deferredPrompt = null
+  showInstallHint.value = false
+}
 
 // ------------------------------------------------------------------ 同步元数据
 function metaKey() {
@@ -119,15 +157,24 @@ async function pullAndApply() {
   const userId = loadUserId()
   if (!userId) return
 
+  syncState.value = 'syncing'
   const remote = await pullRemote(userId)
-  if (!remote) return // 离线 / KV 未绑定 / 无云端数据 → 保留本地
+  if (!remote) {
+    // 离线 / KV 未绑定 / 无云端数据：按浏览器在线状态显示，不影响本地使用
+    syncState.value = navigator.onLine ? 'online' : 'offline'
+    return
+  }
 
   const localMeta = readMeta()
-  if (remote.updatedAt <= localMeta.updatedAt) return // 本地更新，跳过
+  if (remote.updatedAt <= localMeta.updatedAt) {
+    syncState.value = 'online'
+    return // 本地更新，跳过
+  }
 
   // 云端数据必须是数组；null/对象/字符串等脏数据一律保留本地，绝不覆盖清空
   if (!Array.isArray(remote.data)) {
     console.warn('[sync] 云端数据不是数组，已保留本地数据：', remote.data)
+    syncState.value = 'online'
     return
   }
 
@@ -139,6 +186,7 @@ async function pullAndApply() {
     applyingRemote = false
   }
 
+  syncState.value = 'online'
   window.dispatchEvent(new CustomEvent('kb:data-replaced'))
   showToast('已从云端同步最新日程', 'success')
 }
@@ -169,8 +217,10 @@ function schedulePush() {
     if (serverUpdatedAt) {
       setPending(false)
       writeMeta(serverUpdatedAt) // 以服务端时间戳为准
+      syncState.value = 'online'
     } else {
       setPending(true)
+      syncState.value = 'offline'
       showToast('当前处于离线模式，数据已存本地', 'info', 5000)
     }
   }, PUSH_DELAY)
@@ -249,6 +299,7 @@ function handleSwitchUser() {
 onMounted(async () => {
   window.addEventListener('kb:data-changed', onDataChanged)
   window.addEventListener('online', onOnline)
+  window.addEventListener('beforeinstallprompt', onBeforeInstall)
 
   if (!needLogin.value) {
     if (!loadUserId()) {
@@ -268,6 +319,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('kb:data-changed', onDataChanged)
   window.removeEventListener('online', onOnline)
+  window.removeEventListener('beforeinstallprompt', onBeforeInstall)
   if (pushTimer) clearTimeout(pushTimer)
   if (retryTimer) {
     clearInterval(retryTimer)
@@ -311,9 +363,18 @@ onBeforeUnmount(() => {
   <!-- 已登录：页面 + 右上角用户标签 -->
   <template v-else>
     <div class="user-chip">
+      <span class="sync-state" :class="syncState" :title="syncLabel">{{ syncIcon }}</span>
       <span class="user-name">👤 {{ nickname }}</span>
       <button class="user-switch" @click="handleSwitchUser">切换</button>
     </div>
+
+    <!-- PWA 安装提示（仅支持 beforeinstallprompt 的浏览器显示） -->
+    <div v-if="showInstallHint" class="install-hint">
+      <span class="install-text">📲 把「通知随手记」添加到主屏幕，随时查日程</span>
+      <button type="button" class="install-add" @click="installPwa">添加</button>
+      <button type="button" class="install-close" aria-label="关闭" @click="showInstallHint = false">✕</button>
+    </div>
+
     <RouterView />
   </template>
 </template>
@@ -415,4 +476,63 @@ onBeforeUnmount(() => {
   font-family: inherit;
 }
 .user-switch:hover { background: #e8f2ff; }
+
+/* 同步状态云朵 */
+.sync-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.sync-state.syncing { animation: sync-pulse 1s ease-in-out infinite; }
+.sync-state.offline { background: #fff7e8; }
+.sync-state.online { background: #eefaf2; }
+@keyframes sync-pulse { 50% { opacity: 0.4; } }
+
+/* PWA 安装提示 */
+.install-hint {
+  position: fixed;
+  top: 56px;
+  left: 16px;
+  right: 16px;
+  z-index: 49;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  color: #1f2328;
+  background: #fff;
+  border: 1px solid #e6eaf0;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(15, 35, 70, 0.1);
+}
+.install-text { flex: 1; min-width: 0; }
+.install-add {
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #fff;
+  background: #1677ff;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+  flex-shrink: 0;
+}
+.install-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+  color: #8f959e;
+  background: #f4f5f7;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+}
 </style>

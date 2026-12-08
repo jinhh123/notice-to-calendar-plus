@@ -6,7 +6,7 @@ import CalendarView from '../components/CalendarView.vue'
 import TimelineView from '../components/TimelineView.vue'
 import TimetableView from './TimetableView.vue'
 import { parseText, normalizeDate } from '../modules/parser'
-import { loadSchedules, addSchedule, removeSchedule, updateSchedule } from '../modules/storage'
+import { loadSchedules, addSchedule, removeSchedule, updateSchedule, saveSchedules } from '../modules/storage'
 // 注意：这里假设你已经把 ics.js 改成了 exporter.js 并实现了图片导出。如果还没改，这行会报错，请告诉我。
 import { exportToImage } from '../modules/exporter'
 import { exportToICS } from '../modules/icsExporter'
@@ -28,6 +28,12 @@ const isParsing = ref(false) // 解析中：防重复提交
 const drawerOpen = ref(false) // 移动端抽屉是否展开
 const quickAddOpen = ref(false) // 移动端「录入日程」底部抽屉
 const quickText = ref('') // 底部抽屉的输入内容
+const quickStartDate = ref('') // 从「空天新建」进入时预填的日期
+const sheetTextareaRef = ref(null) // 用于聚焦时滚动，避开 iOS 键盘
+const exporting = ref(false) // 导出图片中，防连点
+const pendingDelete = ref(null) // 自定义删除确认条 { id, title }
+const undoState = ref(null) // 删除后的撤销条 { item, index, title }
+let undoTimer = null
 
 // 日程的日期键：持续日程取 startDate，单日日程从 time 归一化
 function dateKey(s) {
@@ -42,7 +48,7 @@ function isDuplicate(item) {
 }
 
 /** 返回 true 表示成功写入，false 表示重复/失败（供移动端抽屉决定是否收起） */
-async function handleSend(text) {
+async function handleSend(text, fallbackStartDate = '') {
   // ChatWindow 已禁用按钮，这里再挡一次，防止任何途径的重复触发
   if (isParsing.value) return false
   isParsing.value = true
@@ -50,9 +56,16 @@ async function handleSend(text) {
   try {
     // 调用 AI 解析
     const parsed = await parseText(text)
+    if (!parsed) throw new Error('未识别到有效的时间信息')
 
-    // 失败拦截：没有结果，或既没有时间也没有起始日期，一律视为无效
-    if (!parsed || (!parsed.time && !parsed.startDate)) {
+    // 从「空天新建」进入：解析结果没带日期时，用点击的那天兜底
+    if (fallbackStartDate && !parsed.startDate && !parsed.time) {
+      parsed.startDate = fallbackStartDate
+      parsed.isDuration = false
+    }
+
+    // 失败拦截：既没有时间也没有起始日期，一律视为无效
+    if (!parsed.time && !parsed.startDate) {
       throw new Error('未识别到有效的时间信息')
     }
 
@@ -92,19 +105,87 @@ async function handleSend(text) {
 async function handleQuickSend() {
   const text = quickText.value.trim()
   if (!text || isParsing.value) return
-  const ok = await handleSend(text)
+  const ok = await handleSend(text, quickStartDate.value)
   if (ok) {
     quickText.value = ''
+    quickStartDate.value = ''
     quickAddOpen.value = false
   }
 }
+
+/** 打开录入抽屉，可选预填某一天（空天新建） */
+function openQuickAdd(dateStr = '') {
+  quickStartDate.value = dateStr || ''
+  quickText.value = ''
+  quickAddOpen.value = true
+}
+
+/** 空天弹窗 → 关闭详情 → 用该天新建 */
+function createFromDay() {
+  const dateStr = selectedDay.value?.dateStr || ''
+  closeModal()
+  openQuickAdd(dateStr)
+}
+
+/** iOS 键盘弹起后滚动，避免发送按钮被遮挡 */
+function onSheetFocus() {
+  setTimeout(() => {
+    sheetTextareaRef.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, 300)
+}
 function handleRemove(id) {
-  if (!confirm('确定要删除这个日程吗？')) return
+  const item = schedules.value.find(s => s.id === id)
+  if (!item) return
+  // 不直接用 confirm()：先弹自定义确认条，确认后再删并给 5 秒撤销
+  pendingDelete.value = { id, title: item.title || '未命名日程' }
+}
+
+function cancelDelete() {
+  pendingDelete.value = null
+}
+
+function confirmDelete() {
+  const target = pendingDelete.value
+  if (!target) return
+  pendingDelete.value = null
+  doRemove(target.id)
+}
+
+function doRemove(id) {
+  const list = loadSchedules()
+  const index = list.findIndex(s => s.id === id)
+  if (index === -1) return
+  const removed = list[index]
+
   schedules.value = removeSchedule(id)
+
   if (selectedDay.value) {
     selectedDay.value.schedules = selectedDay.value.schedules.filter(s => s.id !== id)
     if (selectedDay.value.schedules.length === 0) selectedDay.value = null
   }
+
+  undoState.value = { item: removed, index, title: removed.title || '未命名日程' }
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = setTimeout(() => {
+    undoState.value = null
+    undoTimer = null
+  }, 5000)
+}
+
+function undoRemove() {
+  const state = undoState.value
+  if (!state) return
+  undoState.value = null
+  if (undoTimer) {
+    clearTimeout(undoTimer)
+    undoTimer = null
+  }
+
+  const list = loadSchedules()
+  list.splice(Math.min(state.index, list.length), 0, state.item)
+  saveSchedules(list)
+  schedules.value = loadSchedules()
+  showToast('已恢复日程', 'success')
 }
 
 function handleSave(schedule) {
@@ -118,12 +199,18 @@ function handleSave(schedule) {
 async function handleExport() {
   if (!schedules.value.length) return showToast('还没有日程可导出', 'error')
   if (currentView.value === 'list') return showToast('请切换到日历视图或时间线视图后再导出', 'error')
+  if (exporting.value) return
 
-  if (currentView.value === 'timeline') {
-    await exportTimelineImage()
-    return
+  exporting.value = true
+  try {
+    if (currentView.value === 'timeline') {
+      await exportTimelineImage()
+    } else {
+      await exportToImage('calendar-wrapper')
+    }
+  } finally {
+    exporting.value = false
   }
-  await exportToImage('calendar-wrapper')
 }
 
 // 时间线是横向滚动的，导出前临时把容器撑到 scrollWidth，
@@ -212,6 +299,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('kb:data-replaced', reloadSchedules)
   document.body.style.overflow = bodyOverflowBackup
+  if (undoTimer) {
+    clearTimeout(undoTimer)
+    undoTimer = null
+  }
 })
 
 // 弹窗标题：优先用 dateStr 拼出「11月2日」，避免跨月歧义
@@ -271,7 +362,9 @@ const viewTitle = computed(() => {
         <h1>{{ viewTitle }}</h1>
         <div v-if="currentView !== 'timetable'" class="actions">
           <button class="export ghost" @click="handleExportICS">导出日历(.ics)</button>
-          <button class="export" @click="handleExport">导出图片</button>
+          <button class="export" :disabled="exporting" @click="handleExport">
+            {{ exporting ? '导出中…' : '导出图片' }}
+          </button>
         </div>
       </header>
       
@@ -316,7 +409,7 @@ const viewTitle = computed(() => {
     </main>
 
     <!-- 移动端 FAB：录入日程（窄屏显示，桌面隐藏） -->
-    <button class="fab" type="button" aria-label="录入日程" @click="quickAddOpen = true">＋</button>
+    <button class="fab" type="button" aria-label="录入日程" @click="openQuickAdd()">＋</button>
 
     <!-- 移动端底部抽屉：录入日程 -->
     <div v-if="quickAddOpen" class="sheet-mask" @click.self="quickAddOpen = false">
@@ -326,11 +419,17 @@ const viewTitle = computed(() => {
           <h3>录入日程</h3>
           <button class="sheet-close" type="button" aria-label="关闭" @click="quickAddOpen = false">✕</button>
         </header>
+        <div v-if="quickStartDate" class="sheet-date">
+          <span>📅 {{ quickStartDate }} 新建</span>
+          <button type="button" aria-label="清除日期" @click="quickStartDate = ''">✕</button>
+        </div>
         <textarea
+          ref="sheetTextareaRef"
           v-model="quickText"
           class="sheet-textarea"
           rows="5"
           placeholder="粘贴通知文本，例如：11月30日下午3点在教学楼A101开班会"
+          @focus="onSheetFocus"
         ></textarea>
         <button
           class="sheet-send"
@@ -355,6 +454,7 @@ const viewTitle = computed(() => {
         <div v-if="!selectedDay.schedules.length" class="empty-day">
           <span class="empty-day-icon">🗓️</span>
           <p>当天没有日程</p>
+          <button class="empty-day-add" type="button" @click="createFromDay">＋ 在这天新建</button>
         </div>
 
         <div v-else class="detail-list">
@@ -432,6 +532,21 @@ const viewTitle = computed(() => {
         </footer>
       </div>
     </div>
+
+    <!-- 自定义删除确认条 -->
+    <div v-if="pendingDelete" class="confirm-bar" role="alertdialog">
+      <span class="confirm-text">确定删除「{{ pendingDelete.title }}」？</span>
+      <div class="confirm-actions">
+        <button class="confirm-cancel" type="button" @click="cancelDelete">取消</button>
+        <button class="confirm-danger" type="button" @click="confirmDelete">删除</button>
+      </div>
+    </div>
+
+    <!-- 删除后 5 秒撤销 -->
+    <div v-if="undoState" class="undo-toast" role="status">
+      <span>已删除「{{ undoState.title }}」</span>
+      <button type="button" @click="undoRemove">撤销</button>
+    </div>
   </div>
 </template>
 
@@ -484,6 +599,7 @@ const viewTitle = computed(() => {
 }
 .export:hover { background: #46a816; box-shadow: 0 4px 12px rgba(82,196,26,0.32); transform: translateY(-1px); }
 .export:active { transform: translateY(0); }
+.export:disabled { opacity: 0.6; cursor: wait; box-shadow: none; transform: none; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .export.ghost {
@@ -651,6 +767,114 @@ const viewTitle = computed(() => {
 }
 .empty-day-icon { font-size: 36px; }
 .empty-day p { margin: 0; font-size: 13px; }
+.empty-day-add {
+  margin-top: 8px;
+  padding: 9px 18px;
+  font-size: 13px;
+  color: #fff;
+  background: #1677ff;
+  border: none;
+  border-radius: 9px;
+  cursor: pointer;
+  font-family: inherit;
+  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.24);
+}
+.empty-day-add:active { transform: scale(0.97); }
+
+/* 抽屉里预填的日期标签 */
+.sheet-date {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: #1677ff;
+  background: #eef5ff;
+  border: 1px solid #d6e6ff;
+  border-radius: 9px;
+}
+.sheet-date button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+  color: #1677ff;
+  background: #fff;
+  border: 1px solid #d6e6ff;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+/* 自定义删除确认条 */
+.confirm-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 130;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 16px;
+  background: #fff;
+  border: 1px solid #e6eaf0;
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(15, 35, 70, 0.18);
+}
+.confirm-text {
+  font-size: 13px;
+  color: #1f2328;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.confirm-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.confirm-cancel,
+.confirm-danger {
+  padding: 7px 14px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-family: inherit;
+  border: 1px solid transparent;
+}
+.confirm-cancel { color: #57606a; background: #f5f7fa; border-color: #e2e7ee; }
+.confirm-danger { color: #fff; background: #dc2626; }
+.confirm-danger:active { background: #b91c1c; }
+
+/* 删除后 5 秒撤销 */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 140;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 32px);
+  padding: 11px 16px;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(31, 35, 40, 0.94);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  white-space: nowrap;
+}
+.undo-toast button {
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1677ff;
+  background: #fff;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+}
 
 /* 头部 */
 .modal-head {
@@ -862,7 +1086,8 @@ pre {
     border-bottom: none;
   }
 
-  .content-body { padding: 10px; border-radius: 10px; }
+  /* 底部留出 FAB 的高度，避免悬浮按钮压住最后一条日程 */
+  .content-body { padding: 10px 10px 100px; border-radius: 10px; }
   .nav-item { padding: 11px 12px; } /* 放大触控区域 */
 
   /* 窄屏上并排会把文字挤成省略号，短字段退回单列 */
