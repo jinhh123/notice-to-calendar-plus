@@ -60,6 +60,7 @@ const syncLabel = computed(() => {
 })
 
 // ------------------------------------------------------------------ 设置面板
+const APP_VERSION = 'v0.5-release'
 const showSettings = ref(false)
 const clearArmed = ref(false) // 清空数据的二次确认态
 
@@ -626,6 +627,32 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <div class="settings-about">
+          <h3>关于与反馈</h3>
+
+          <div class="settings-row">
+            <div class="settings-info">
+              <strong>当前版本</strong>
+              <p>{{ APP_VERSION }}</p>
+            </div>
+            <a
+              class="settings-btn"
+              href="https://github.com/jinhh123/notice-to-calendar-plus/issues"
+              target="_blank"
+              rel="noreferrer"
+            >反馈意见</a>
+          </div>
+
+          <div class="settings-info changelog">
+            <strong>更新日志</strong>
+            <ul>
+              <li>v0.5 · 重复日程生效、通知提醒、CSV 导出、密码加固</li>
+              <li>v0.4 · 课表智能解析、周视图、删除撤销、同步状态</li>
+              <li>v0.3 · 移动端 FAB 录入、日历任意天查询</li>
+            </ul>
+          </div>
+        </div>
+
         <footer class="settings-foot">
           <button class="settings-btn" @click="closeSettings">关闭</button>
         </footer>
@@ -850,4 +877,18 @@ onBeforeUnmount(() => {
   display: flex; justify-content: flex-end;
   padding-top: 14px; border-top: 1px solid #f0f2f5;
 }
+
+/* 关于与反馈 */
+.settings-about { border-top: 1px solid #f0f2f5; }
+.settings-about h3 {
+  margin: 14px 0 0; font-size: 12px; font-weight: 700;
+  color: #8f959e; letter-spacing: 0.04em;
+}
+.settings-about .settings-row { border-top: none; }
+.settings-info.changelog ul {
+  margin: 6px 0 12px; padding-left: 16px;
+  font-size: 11.5px; line-height: 1.9; color: #6b7684;
+}
+.settings-info.changelog li { margin: 0; }
+a.settings-btn { display: inline-flex; align-items: center; text-decoration: none; }
 </style>

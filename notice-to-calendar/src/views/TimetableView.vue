@@ -79,12 +79,6 @@ const IMPORT_PLACEHOLDER_JSON = `[
   {"name":"高等数学","location":"C-5-409","weekday":1,"sections":[1,2]}
 ]`
 
-// 首次进入的硬编码假数据
-const DEFAULT_COURSES = [
-  { name: '高等数学', location: 'C-5-409', weekday: 1, sections: [1, 2] },
-  { name: '大学英语', location: 'C-5-548', weekday: 3, sections: [3, 4] }
-]
-
 const courses = ref([])
 const weekOffset = ref(0)
 const importOpen = ref(false)
@@ -126,11 +120,12 @@ function shiftWeek(delta) {
 function loadCourses() {
   try {
     const raw = localStorage.getItem(scopedKey(STORAGE_KEY))
-    if (!raw) return DEFAULT_COURSES
+    if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_COURSES
+    // 没有数据就是空课表，绝不注入任何示例课程
+    return Array.isArray(parsed) ? parsed : []
   } catch {
-    return DEFAULT_COURSES
+    return []
   }
 }
 
@@ -634,8 +629,16 @@ onMounted(() => {
       </div>
     </header>
 
+    <!-- 空状态：还没有导入过课表 -->
+    <div v-if="!courses.length" class="empty-state">
+      <div class="empty-icon">🗓️</div>
+      <h2>还没有课表</h2>
+      <p>点击右上角「导入课表」，粘贴课表文字即可自动解析。</p>
+      <button class="import-btn" type="button" @click="openImport">导入课表</button>
+    </div>
+
     <!-- 课表：横向滚动 + CSS Grid -->
-    <div class="timetable-scroll">
+    <div v-else class="timetable-scroll">
       <div class="timetable-grid">
         <!-- 表头 -->
         <div class="corner" :style="{ gridColumn: 1, gridRow: 1 }">节次</div>
@@ -869,6 +872,21 @@ onMounted(() => {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   flex-wrap: wrap; flex-shrink: 0;
 }
+
+/* 空课表引导 */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 40px 20px;
+  text-align: center;
+}
+.empty-icon { font-size: 46px; line-height: 1; }
+.empty-state h2 { margin: 12px 0 4px; font-size: 17px; font-weight: 700; color: #1f2328; }
+.empty-state p { margin: 0 0 16px; font-size: 12.5px; line-height: 1.7; color: #8f959e; }
 .week-switch { display: flex; align-items: center; gap: 6px; }
 .week-btn {
   width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;

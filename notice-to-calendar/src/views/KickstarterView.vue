@@ -318,7 +318,7 @@ onMounted(() => {
         v-model="input"
         class="task-input"
         rows="3"
-        placeholder="最近在啃什么？例如：高数复习 / ACM 刷题 / 雅思备考"
+        placeholder="最近有什么大任务？例如：写论文 / 复习备考 / 健身"
         @keydown.enter.exact.prevent="addTask"
       ></textarea>
       <div class="input-row">
