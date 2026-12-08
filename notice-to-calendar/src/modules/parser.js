@@ -237,8 +237,11 @@ function localFallbackParse(text) {
     if (d) result.startDate = d
   }
 
-  const itemMatches = text.match(/带([^\s，,。；;]+)/g)
-  if (itemMatches) result.items = itemMatches.map(s => s.replace(/^带/, ''))
+  // 「带好笔记本」「带上学生证」→ 只保留物品本身
+  const itemMatches = text.match(/带(?:好|上|着|齐)?([^\s，,。；;]+)/g)
+  if (itemMatches) {
+    result.items = itemMatches.map(s => s.replace(/^带(?:好|上|着|齐)?/, ''))
+  }
 
   const unitMatch = text.match(/([^\s，,。；;]{2,10}(学院|学部|系|处|中心|办公室))/)
   if (unitMatch) result.unit = unitMatch[1]
