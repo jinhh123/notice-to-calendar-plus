@@ -1,14 +1,20 @@
 // 用户身份：昵称（界面展示）+ userId（云端 KV key）
 //
-// 存储约定：
-//   localStorage['current_user_nickname'] = '洪哥'         ← 界面展示
-//   localStorage['current_user_id']       = 'hongge_3921'  ← 云端 key（拼音 + 4 位随机数）
-//   localStorage['user_id_map']           = {"洪哥":"hongge_3921"} ← 昵称→userId 映射，切回不丢数据
-//   localStorage[`user_${userId}_${key}`] = ...             ← 业务数据按用户隔离
+// userId = 拼音昵称 + '_' + SHA-256(昵称_密码) 前 8 位 hex
+//   例：昵称「User1」+ 密码「123456」 → user1_7a3b2c1d
+//
+// 特性：
+//   1. 纯前端计算，密码绝不发往云端（fetch 只带 userId 和日程数据）；
+//   2. 同一昵称 + 同一密码，在任何设备上得到同一个 userId，可跨设备同步；
+//   3. 换设备只要输入相同昵称和密码即可找回云端数据。
+//
+// localStorage：
+//   current_user_nickname = 'User1'          ← 界面展示
+//   current_user_id       = 'user1_7a3b2c1d' ← 云端 key
+//   user_${nickname}_${key}                  ← 业务数据按昵称隔离
 
 export const NICKNAME_KEY = 'current_user_nickname'
 export const USER_ID_KEY = 'current_user_id'
-const USER_MAP_KEY = 'user_id_map'
 
 function safeGet(key) {
   try {
@@ -32,8 +38,9 @@ export function getNickname() {
 
 export function setNickname(name) {
   const value = String(name || '').trim().slice(0, 20)
-  if (value) safeSet(NICKNAME_KEY, value)
-  else {
+  if (value) {
+    safeSet(NICKNAME_KEY, value)
+  } else {
     try {
       localStorage.removeItem(NICKNAME_KEY)
     } catch {
@@ -43,13 +50,15 @@ export function setNickname(name) {
   return value
 }
 
-export function getUserId() {
+/** 读取已登录的 userId（同步，不重新计算） */
+export function loadUserId() {
   return String(safeGet(USER_ID_KEY) || '').trim()
 }
 
 export function setUserId(id) {
-  if (id) safeSet(USER_ID_KEY, String(id))
-  else {
+  if (id) {
+    safeSet(USER_ID_KEY, String(id))
+  } else {
     try {
       localStorage.removeItem(USER_ID_KEY)
     } catch {
@@ -58,24 +67,19 @@ export function setUserId(id) {
   }
 }
 
-/**
- * 业务 key 加用户前缀，隔离不同用户。
- *   user_洪哥_notice_schedules
- * 说明：按昵称隔离（改昵称 = 切换身份），切回同一昵称数据仍在。
- */
+/** 业务 key 加用户前缀，隔离不同用户 */
 export function scopedKey(key) {
   const nickname = getNickname()
   return nickname ? `user_${nickname}_${key}` : String(key)
 }
 
-/** 昵称转拼音（洪哥 → hongge）；pinyin-pro 动态加载，失败时用稳定 hash 兜底 */
+/** 昵称转拼音（User1 → user1，洪哥 → hongge）；tiny-pinyin 动态加载 */
 export async function slugifyNickname(nickname) {
   const raw = String(nickname || '').trim()
   if (!raw) return ''
 
   let base = ''
   try {
-    // tiny-pinyin 体积小（gzip 约 10KB），动态加载，只在首次登录时下载
     const mod = await import('tiny-pinyin')
     const Pinyin = mod.default || mod
     base = Pinyin.convertToPinyin(raw, '', true)
@@ -89,80 +93,55 @@ export async function slugifyNickname(nickname) {
     .slice(0, 20)
   if (base) return base
 
-  // 兜底：无法转写时用稳定 hash，保证同一个昵称永远得到同一个前缀
+  // 兜底：无法转写时用稳定 hash，保证同一昵称永远同一个前缀
   let hash = 0
   for (const ch of raw) hash = (hash * 31 + ch.codePointAt(0)) >>> 0
   return 'u' + hash.toString(36)
 }
 
-function loadUserMap() {
-  try {
-    const raw = localStorage.getItem(USER_MAP_KEY)
-    const data = raw ? JSON.parse(raw) : null
-    return data && typeof data === 'object' ? data : {}
-  } catch {
-    return {}
-  }
-}
+/**
+ * SHA-256 → 十六进制字符串。
+ * 非 HTTPS 安全上下文（如局域网 http）没有 crypto.subtle，退化为 FNV-1a；
+ * 线上/本地 localhost 都是安全上下文，走标准 SHA-256。
+ */
+async function hashToHex(text) {
+  const bytes = new TextEncoder().encode(text)
 
-function saveUserMap(map) {
-  safeSet(USER_MAP_KEY, JSON.stringify(map))
-}
-
-/** 由昵称推导 4 位后缀：即使 localStorage 被清空，同一昵称也能拿回同一个 userId */
-function deterministicSuffix(name) {
-  let hash = 0
-  for (const ch of name) {
-    hash = (hash * 31 + ch.codePointAt(0)) >>> 0
+  if (globalThis.crypto?.subtle) {
+    const buffer = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+    return [...new Uint8Array(buffer)]
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
   }
-  return String(1000 + (hash % 9000))
+
+  console.warn('[user] 当前非 HTTPS 安全上下文，crypto.subtle 不可用，改用兼容哈希')
+  let hash = 0x811c9dc5
+  for (const byte of bytes) {
+    hash ^= byte
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
 }
 
 /**
- * 生成/复用 userId：hongge_3921
+ * 计算确定性 userId：user1_7a3b2c1d
+ * 同一昵称 + 同一密码 → 任何设备都是同一个 id，可跨设备同步。
  *
- * 稳定性保证（三层）：
- *   1. localStorage['user_id_map'] 持久化「昵称 -> userId」，同一昵称直接命中旧值；
- *   2. 映射丢失时，后缀由昵称 hash 确定性推导（不是 Math.random），同一昵称结果不变；
- *   3. 极端撞车（两个昵称算出同一 id）时顺延，避免串号。
+ * @param {string} nickname
+ * @param {string} password
+ * @returns {Promise<string>} 失败返回空串
  */
-export async function ensureUserId(nickname) {
+export async function getUserId(nickname, password) {
   const name = String(nickname || '').trim()
-  if (!name) return ''
+  const pwd = String(password || '')
+  if (!name || !pwd) return ''
 
-  // 1) 持久化映射优先：同一昵称永远返回同一个 userId
-  const map = loadUserMap()
-  const mapped = String(map[name] || '').trim()
-  if (mapped) {
-    setUserId(mapped)
-    return mapped
-  }
-
-  // 2) 首次生成：拼音 + 由昵称确定性推导的 4 位后缀
   const slug = await slugifyNickname(name)
-  const suffix = deterministicSuffix(name)
-  let id = `${slug}_${suffix}`
-
-  // 3) 该 id 已被别的昵称占用时顺延，避免两个用户共用一个云端空间
-  const used = new Set(
-    Object.entries(map)
-      .filter(([key]) => key !== name)
-      .map(([, value]) => String(value))
-  )
-  let offset = 1
-  while (used.has(id) && offset < 100) {
-    const next = (Number(suffix) + offset * 137) % 9000 + 1000
-    id = `${slug}_${next}`
-    offset += 1
-  }
-
-  map[name] = id
-  saveUserMap(map)
-  setUserId(id)
-  return id
+  const digest = await hashToHex(`${name}_${pwd}`)
+  return `${slug}_${digest.slice(0, 8)}`
 }
 
-/** 切换/退出用户：只清当前昵称与 userId，数据与映射保留，切回不丢 */
+/** 切换/退出用户：清当前身份，业务数据按昵称保留，可随时切回 */
 export function clearUser() {
   setNickname('')
   setUserId('')

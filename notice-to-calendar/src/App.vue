@@ -1,10 +1,12 @@
 <script setup>
 /**
- * 应用根组件：昵称登录 + 本地优先云同步 + 路由出口。
+ * 应用根组件：昵称 + 密码登录 + 本地优先云同步 + 路由出口。
+ *
+ * 身份：userId = 拼音昵称 + SHA-256(昵称_密码) 前 8 位，纯前端计算，密码绝不上传。
  *
  * 同步策略：
  *   1. 页面永远先读本地 localStorage（毫秒级，不等待网络）；
- *   2. onMounted 后台拉取云端，updatedAt 更新才覆盖本地并刷新；
+ *   2. onMounted / 路由变化后台拉取云端，updatedAt 更新才覆盖本地并刷新；
  *   3. 业务写完本地后 dispatch 'kb:data-changed'，这里防抖 2 秒推送云端；
  *   4. 任何同步失败只提示「离线模式」，绝不影响页面使用。
  */
@@ -14,8 +16,9 @@ import { showToast } from './utils/toast'
 import {
   getNickname,
   setNickname,
+  loadUserId,
+  setUserId,
   getUserId,
-  ensureUserId,
   clearUser,
   scopedKey
 } from './utils/user'
@@ -25,6 +28,7 @@ import { loadSchedules, saveSchedules } from './modules/storage'
 const route = useRoute()
 const nickname = ref(getNickname())
 const loginInput = ref('')
+const passwordInput = ref('')
 const loggingIn = ref(false)
 const needLogin = ref(!nickname.value)
 
@@ -75,7 +79,7 @@ function migrateLegacySchedules() {
 
 // ------------------------------------------------------------------ 拉取
 async function pullAndApply() {
-  const userId = getUserId()
+  const userId = loadUserId()
   if (!userId) return
 
   const remote = await pullRemote(userId)
@@ -111,7 +115,7 @@ watch(() => route.fullPath, () => {
 
 // ------------------------------------------------------------------ 推送（防抖 2s）
 function schedulePush() {
-  const userId = getUserId()
+  const userId = loadUserId()
   if (!userId) return
 
   if (pushTimer) clearTimeout(pushTimer)
@@ -144,24 +148,36 @@ function onOnline() {
 // ------------------------------------------------------------------ 登录
 async function handleLogin() {
   const name = loginInput.value.trim()
+  const password = passwordInput.value
+
   if (!name) {
     showToast('请输入昵称', 'error')
+    return
+  }
+  if (!password) {
+    showToast('请输入密码', 'error')
     return
   }
   if (loggingIn.value) return
 
   loggingIn.value = true
   try {
+    // 纯本地计算 userId：密码只参与哈希，绝不发往云端
+    const userId = await getUserId(name, password)
+    if (!userId) throw new Error('生成用户标识失败')
+
     setNickname(name)
-    await ensureUserId(name)
+    setUserId(userId)
     migrateLegacySchedules()
 
     nickname.value = getNickname()
     needLogin.value = false
 
-    // 新用户：先让各页面按新前缀重读本地，再拉云端覆盖
+    // 新身份：各页面按新前缀重读本地，再拉云端
     window.dispatchEvent(new CustomEvent('kb:data-replaced'))
     await pullAndApply()
+  } catch (err) {
+    showToast(`登录失败：${err?.message || err}`, 'error')
   } finally {
     loggingIn.value = false
   }
@@ -171,6 +187,7 @@ function handleSwitchUser() {
   clearUser()
   nickname.value = ''
   loginInput.value = ''
+  passwordInput.value = ''
   needLogin.value = true
   if (pushTimer) clearTimeout(pushTimer)
 }
@@ -180,11 +197,13 @@ onMounted(async () => {
   window.addEventListener('online', onOnline)
 
   if (!needLogin.value) {
-    migrateLegacySchedules()
-    if (!getUserId()) {
-      await ensureUserId(nickname.value)
+    if (!loadUserId()) {
+      // 身份不完整（例如只残留昵称），回到登录页重新输入密码
+      needLogin.value = true
+    } else {
+      migrateLegacySchedules()
+      await pullIfNeeded()
     }
-    await pullIfNeeded()
   }
 })
 
@@ -196,12 +215,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- 首次使用：昵称登录 -->
+  <!-- 首次使用：昵称 + 密码登录 -->
   <div v-if="needLogin" class="login-mask">
     <div class="login-card">
       <div class="login-logo">📅</div>
       <h1>通知随手记</h1>
-      <p class="login-sub">输入一个昵称，数据会按昵称隔离，并同步到你的云端空间。</p>
+      <p class="login-sub">昵称 + 密码 会生成一个固定身份，数据按身份隔离并同步到云端。</p>
+
       <input
         v-model="loginInput"
         class="login-input"
@@ -209,6 +229,16 @@ onBeforeUnmount(() => {
         placeholder="例如：User1"
         @keyup.enter="handleLogin"
       />
+      <input
+        v-model="passwordInput"
+        class="login-input"
+        type="password"
+        maxlength="32"
+        placeholder="设置一个简单密码"
+        @keyup.enter="handleLogin"
+      />
+      <p class="login-hint">请牢记此密码，换设备登录需输入相同密码才能同步数据。</p>
+
       <button class="login-btn" :disabled="loggingIn" @click="handleLogin">
         {{ loggingIn ? '正在准备…' : '开始使用' }}
       </button>
@@ -264,14 +294,22 @@ onBeforeUnmount(() => {
   outline: none;
   transition: all 0.2s ease;
 }
+.login-input + .login-input { margin-top: 10px; }
 .login-input:focus {
   background: #fff;
   border-color: #91caff;
   box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12);
 }
+.login-hint {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #9aa4af;
+  text-align: left;
+}
 .login-btn {
   width: 100%;
-  margin-top: 14px;
+  margin-top: 16px;
   padding: 14px;
   font-size: 15px;
   font-weight: 700;
