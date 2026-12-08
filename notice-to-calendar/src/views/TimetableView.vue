@@ -8,6 +8,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { withAlpha, darken } from '../modules/color'
 import { showToast } from '../utils/toast'
+import { scopedKey } from '../utils/user'
 
 const STORAGE_KEY = 'timetable_courses_v1'
 const SECTIONS = Array.from({ length: 13 }, (_, i) => i + 1)
@@ -72,7 +73,7 @@ function shiftWeek(delta) {
 // ------------------------------------------------------------------ 数据
 function loadCourses() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(scopedKey(STORAGE_KEY))
     if (!raw) return DEFAULT_COURSES
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_COURSES
@@ -83,7 +84,7 @@ function loadCourses() {
 
 function saveCourses(list) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+    localStorage.setItem(scopedKey(STORAGE_KEY), JSON.stringify(list))
   } catch {
     // 隐私模式/存储满时忽略
   }

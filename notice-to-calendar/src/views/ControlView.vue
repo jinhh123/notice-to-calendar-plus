@@ -271,12 +271,6 @@ onBeforeUnmount(() => {
         <p>打开 D:\KnowledgeBase，查看 Markdown、图片和 manifest。</p>
         <button type="button" :disabled="Boolean(busy)" @click="openTarget('folder')">打开目录</button>
       </article>
-      <article class="action-card">
-        <span class="action-icon blue">📖</span>
-        <h3>浏览知识库</h3>
-        <p>进入知识栏目，按日程/知识分类查看已归档内容。</p>
-        <RouterLink to="/knowledge" class="action-link">进入知识库 →</RouterLink>
-      </article>
     </div>
 
     <!-- 详情 -->

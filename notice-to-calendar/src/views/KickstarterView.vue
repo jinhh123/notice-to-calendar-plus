@@ -7,6 +7,7 @@
  * 让 AI 给出一个「纯物理、2 分钟内能完成」的动作 + 一句鼓励。
  */
 import { computed, onMounted, ref } from 'vue'
+import { scopedKey } from '../utils/user'
 
 const STORAGE_KEY = 'kickstarter_tasks_v1'
 const STREAK_KEY = 'kickstarter_streak_v1'
@@ -37,7 +38,7 @@ function dateStr(offsetDays = 0) {
 // ------------------------------------------------------------------ 任务池
 function loadTasks() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(scopedKey(STORAGE_KEY))
     if (!raw) return []
     const parsed = JSON.parse(raw)
     // 脏数据直接当作空列表，避免整个页面白屏
@@ -49,7 +50,7 @@ function loadTasks() {
 
 function saveTasks() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks.value))
+    localStorage.setItem(scopedKey(STORAGE_KEY), JSON.stringify(tasks.value))
   } catch {
     // 隐私模式/存储满时忽略
   }
@@ -81,7 +82,7 @@ function removeTask(index) {
 // ------------------------------------------------------------------ 连续天数
 function loadStreak() {
   try {
-    const raw = localStorage.getItem(STREAK_KEY)
+    const raw = localStorage.getItem(scopedKey(STREAK_KEY))
     const data = raw ? JSON.parse(raw) : null
     if (data && typeof data === 'object' && typeof data.streak === 'number') {
       return { lastDate: String(data.lastDate || ''), streak: data.streak }
@@ -94,7 +95,7 @@ function loadStreak() {
 
 function saveStreak() {
   try {
-    localStorage.setItem(STREAK_KEY, JSON.stringify(streak.value))
+    localStorage.setItem(scopedKey(STREAK_KEY), JSON.stringify(streak.value))
   } catch {
     // 忽略
   }
@@ -117,9 +118,9 @@ function markDone() {
 function saveResult() {
   try {
     if (result.value) {
-      sessionStorage.setItem(RESULT_KEY, JSON.stringify(result.value))
+      sessionStorage.setItem(scopedKey(RESULT_KEY), JSON.stringify(result.value))
     } else {
-      sessionStorage.removeItem(RESULT_KEY)
+      sessionStorage.removeItem(scopedKey(RESULT_KEY))
     }
   } catch {
     // 忽略
@@ -128,7 +129,7 @@ function saveResult() {
 
 function loadResult() {
   try {
-    const raw = sessionStorage.getItem(RESULT_KEY)
+    const raw = sessionStorage.getItem(scopedKey(RESULT_KEY))
     if (!raw) return null
     const data = JSON.parse(raw)
     return data && data.action ? data : null

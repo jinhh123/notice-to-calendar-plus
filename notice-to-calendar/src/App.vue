@@ -1,16 +1,301 @@
 <script setup>
 /**
- * 应用根组件：只负责渲染路由出口。
+ * 应用根组件：昵称登录 + 本地优先云同步 + 路由出口。
  *
- * 页面结构：
- *   /           -> views/HomeView.vue（原来的日历主页面，含侧边栏）
- *   /knowledge  -> components/knowledge/KnowledgeView.vue（独立知识栏目，懒加载）
- *
- * 之前放在这里的「知识库开关 / localStorage / defineAsyncComponent」已全部移除，
- * 改由 vue-router 管理：不访问 /knowledge 就不会下载对应 JS，也不会发请求。
+ * 同步策略：
+ *   1. 页面永远先读本地 localStorage（毫秒级，不等待网络）；
+ *   2. onMounted 后台拉取云端，updatedAt 更新才覆盖本地并刷新；
+ *   3. 业务写完本地后 dispatch 'kb:data-changed'，这里防抖 2 秒推送云端；
+ *   4. 任何同步失败只提示「离线模式」，绝不影响页面使用。
  */
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { showToast } from './utils/toast'
+import {
+  getNickname,
+  setNickname,
+  getUserId,
+  ensureUserId,
+  clearUser,
+  scopedKey
+} from './utils/user'
+import { pullRemote, pushRemote } from './utils/cloudSync'
+import { loadSchedules, saveSchedules } from './modules/storage'
+
+const nickname = ref(getNickname())
+const loginInput = ref('')
+const loggingIn = ref(false)
+const needLogin = ref(!nickname.value)
+
+const META_BASE = 'sync_meta'
+const PUSH_DELAY = 2000
+
+let pushTimer = null
+let pendingPush = false
+let applyingRemote = false
+
+// ------------------------------------------------------------------ 同步元数据
+function metaKey() {
+  return scopedKey(META_BASE)
+}
+
+function readMeta() {
+  try {
+    const raw = localStorage.getItem(metaKey())
+    const data = raw ? JSON.parse(raw) : null
+    return { updatedAt: Number(data?.updatedAt || 0) }
+  } catch {
+    return { updatedAt: 0 }
+  }
+}
+
+function writeMeta(updatedAt) {
+  try {
+    localStorage.setItem(metaKey(), JSON.stringify({ updatedAt }))
+  } catch {
+    // 隐私模式/存储满时忽略
+  }
+}
+
+/** 首次登录时，把无前缀的历史数据迁移到当前用户名下 */
+function migrateLegacySchedules() {
+  try {
+    const target = scopedKey('notice_schedules')
+    const legacy = localStorage.getItem('notice_schedules')
+    if (legacy && !localStorage.getItem(target)) {
+      localStorage.setItem(target, legacy)
+    }
+  } catch {
+    // 忽略
+  }
+}
+
+// ------------------------------------------------------------------ 拉取
+async function pullAndApply() {
+  const userId = getUserId()
+  if (!userId) return
+
+  const remote = await pullRemote(userId)
+  if (!remote) return // 离线 / KV 未绑定 / 无云端数据 → 保留本地
+
+  const localMeta = readMeta()
+  if (remote.updatedAt <= localMeta.updatedAt) return // 本地更新，跳过
+
+  applyingRemote = true
+  try {
+    saveSchedules(Array.isArray(remote.data) ? remote.data : [])
+    writeMeta(remote.updatedAt)
+  } finally {
+    applyingRemote = false
+  }
+
+  window.dispatchEvent(new CustomEvent('kb:data-replaced'))
+  showToast('已从云端同步最新日程', 'success')
+}
+
+// ------------------------------------------------------------------ 推送（防抖 2s）
+function schedulePush() {
+  const userId = getUserId()
+  if (!userId) return
+
+  if (pushTimer) clearTimeout(pushTimer)
+  pushTimer = setTimeout(async () => {
+    pushTimer = null
+    const data = loadSchedules()
+    const ok = await pushRemote(userId, data)
+    if (ok) {
+      pendingPush = false
+      writeMeta(Date.now())
+    } else {
+      pendingPush = true
+      showToast('当前处于离线模式，数据已存本地', 'info', 5000)
+    }
+  }, PUSH_DELAY)
+}
+
+function onDataChanged() {
+  if (applyingRemote) return
+  schedulePush()
+}
+
+function onOnline() {
+  if (pendingPush) {
+    pendingPush = false
+    schedulePush()
+  }
+}
+
+// ------------------------------------------------------------------ 登录
+async function handleLogin() {
+  const name = loginInput.value.trim()
+  if (!name) {
+    showToast('请输入昵称', 'error')
+    return
+  }
+  if (loggingIn.value) return
+
+  loggingIn.value = true
+  try {
+    setNickname(name)
+    await ensureUserId(name)
+    migrateLegacySchedules()
+
+    nickname.value = getNickname()
+    needLogin.value = false
+
+    // 新用户：先让各页面按新前缀重读本地，再拉云端覆盖
+    window.dispatchEvent(new CustomEvent('kb:data-replaced'))
+    await pullAndApply()
+  } finally {
+    loggingIn.value = false
+  }
+}
+
+function handleSwitchUser() {
+  clearUser()
+  nickname.value = ''
+  loginInput.value = ''
+  needLogin.value = true
+  if (pushTimer) clearTimeout(pushTimer)
+}
+
+onMounted(async () => {
+  window.addEventListener('kb:data-changed', onDataChanged)
+  window.addEventListener('online', onOnline)
+
+  if (!needLogin.value) {
+    migrateLegacySchedules()
+    if (!getUserId()) {
+      await ensureUserId(nickname.value)
+    }
+    await pullAndApply()
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('kb:data-changed', onDataChanged)
+  window.removeEventListener('online', onOnline)
+  if (pushTimer) clearTimeout(pushTimer)
+})
 </script>
 
 <template>
-  <RouterView />
+  <!-- 首次使用：昵称登录 -->
+  <div v-if="needLogin" class="login-mask">
+    <div class="login-card">
+      <div class="login-logo">📅</div>
+      <h1>通知随手记</h1>
+      <p class="login-sub">输入一个昵称，数据会按昵称隔离，并同步到你的云端空间。</p>
+      <input
+        v-model="loginInput"
+        class="login-input"
+        maxlength="20"
+        placeholder="例如：洪哥"
+        @keyup.enter="handleLogin"
+      />
+      <button class="login-btn" :disabled="loggingIn" @click="handleLogin">
+        {{ loggingIn ? '正在准备…' : '开始使用' }}
+      </button>
+      <p class="login-tip">数据本地优先，断网也能正常用。</p>
+    </div>
+  </div>
+
+  <!-- 已登录：页面 + 右上角用户标签 -->
+  <template v-else>
+    <div class="user-chip">
+      <span class="user-name">👤 {{ nickname }}</span>
+      <button class="user-switch" @click="handleSwitchUser">切换</button>
+    </div>
+    <RouterView />
+  </template>
 </template>
+
+<style scoped>
+/* 登录遮罩 */
+.login-mask {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #f5f7fb;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-sizing: border-box;
+}
+.login-card {
+  width: min(420px, 100%);
+  padding: 40px 32px;
+  text-align: center;
+  background: #fff;
+  border: 1px solid #e9edf3;
+  border-radius: 20px;
+  box-shadow: 0 12px 40px rgba(15, 35, 70, 0.08);
+  box-sizing: border-box;
+}
+.login-logo { font-size: 44px; line-height: 1; }
+.login-card h1 { margin: 14px 0 8px; font-size: 24px; font-weight: 800; color: #1f2328; }
+.login-sub { margin: 0 0 22px; font-size: 13px; line-height: 1.7; color: #8f959e; }
+.login-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px 16px;
+  font-size: 15px;
+  font-family: inherit;
+  color: #1f2328;
+  background: #f7f9fc;
+  border: 1px solid #e6eaf0;
+  border-radius: 12px;
+  outline: none;
+  transition: all 0.2s ease;
+}
+.login-input:focus {
+  background: #fff;
+  border-color: #91caff;
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12);
+}
+.login-btn {
+  width: 100%;
+  margin-top: 14px;
+  padding: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #1677ff 0%, #12a150 100%);
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  box-shadow: 0 8px 22px rgba(22, 119, 255, 0.28);
+}
+.login-btn:disabled { opacity: 0.6; cursor: not-allowed; box-shadow: none; }
+.login-tip { margin: 14px 0 0; font-size: 11px; color: #b0b7c0; }
+
+/* 右上角用户标签 */
+.user-chip {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  font-size: 12px;
+  color: #57606a;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e6eaf0;
+  border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(15, 35, 70, 0.06);
+  backdrop-filter: blur(6px);
+}
+.user-switch {
+  padding: 3px 10px;
+  font-size: 11px;
+  color: #1677ff;
+  background: #f2f7ff;
+  border: 1px solid #d6e6ff;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.user-switch:hover { background: #e8f2ff; }
+</style>

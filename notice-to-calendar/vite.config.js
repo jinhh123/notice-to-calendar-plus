@@ -85,6 +85,12 @@ export default defineConfig(({ mode }) => {
     ],
     server: {
       proxy: {
+        // 本地开发把云同步转发到线上 Pages（KV 绑定在线上环境）
+        // 可用 SYNC_TARGET 覆盖，例如 http://127.0.0.1:8788（wrangler pages dev）
+        '/api/sync': {
+          target: env.SYNC_TARGET || 'https://notice-to-calendar-plus.pages.dev',
+          changeOrigin: true
+        },
         // 拦截 /api/deepseek 请求（本地开发时代替 Pages Function）
         '/api/deepseek': {
           target: 'https://api.deepseek.com', // 实际转发给 DeepSeek

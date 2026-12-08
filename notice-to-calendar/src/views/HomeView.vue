@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import ChatWindow from '../components/ChatWindow.vue'
 import CalendarView from '../components/CalendarView.vue'
@@ -181,7 +181,17 @@ watch(selectedDay, (open) => {
   }
 })
 
+// 云端同步覆盖本地后，让界面重新读取最新数据
+function reloadSchedules() {
+  schedules.value = loadSchedules()
+}
+
+onMounted(() => {
+  window.addEventListener('kb:data-replaced', reloadSchedules)
+})
+
 onBeforeUnmount(() => {
+  window.removeEventListener('kb:data-replaced', reloadSchedules)
   document.body.style.overflow = bodyOverflowBackup
 })
 
@@ -226,8 +236,6 @@ const viewTitle = computed(() => {
         <a class="nav-item" :class="{ active: currentView === 'list' }" @click="switchView('list')">📋 所有日程</a>
         <a class="nav-item">⚙️ 设置</a>
 
-        <!-- 知识库：独立路由页面（/knowledge），路由级懒加载 -->
-        <RouterLink to="/knowledge" class="nav-item">📚 知识库</RouterLink>
         <RouterLink to="/console" class="nav-item">🧭 控制台</RouterLink>
         <RouterLink to="/kickstarter" class="nav-item">🧊 破冰</RouterLink>
       </nav>

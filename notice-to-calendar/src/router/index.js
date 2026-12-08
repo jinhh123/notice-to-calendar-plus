@@ -8,13 +8,6 @@ const routes = [
     component: () => import('../views/HomeView.vue')
   },
   {
-    path: '/knowledge',
-    name: 'Knowledge',
-    // 知识栏目：路由级懒加载。
-    // 用户不访问 /knowledge，就绝不会下载这份 JS，也不会触发组件内的 fetch。
-    component: () => import('../components/knowledge/KnowledgeView.vue')
-  },
-  {
     path: '/console',
     name: 'Control',
     // 本地知识库控制台：状态 + 扫描/暂停/日志/目录
@@ -39,7 +32,7 @@ const routes = [
 ]
 
 const router = createRouter({
-  // history 模式：地址栏是干净的 /knowledge；开发由 Vite 兜底，
+  // history 模式：地址栏是干净的路径；开发由 Vite 兜底，
   // 线上 PWA 已有 navigateFallback=/index.html，刷新深链不会 404
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
