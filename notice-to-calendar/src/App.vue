@@ -289,6 +289,17 @@ async function handleLogin() {
   }
 }
 
+async function copyUserId() {
+  const id = loadUserId()
+  if (!id) return
+  try {
+    await navigator.clipboard.writeText(id)
+    showToast(`已复制用户 ID：${id}`, 'success', 4000)
+  } catch {
+    showToast('复制失败，请手动记录', 'error')
+  }
+}
+
 function handleSwitchUser() {
   clearUser()
   nickname.value = ''
@@ -354,6 +365,7 @@ onBeforeUnmount(() => {
         @keyup.enter="handleLogin"
       />
       <p class="login-hint">请牢记此密码，换设备登录需输入相同密码才能同步数据。</p>
+      <p class="login-warn">⚠️ 忘记密码将无法找回云端数据（本地数据仍保留）</p>
 
       <button class="login-btn" :disabled="loggingIn" @click="handleLogin">
         {{ loggingIn ? '正在准备…' : '开始使用' }}
@@ -367,6 +379,7 @@ onBeforeUnmount(() => {
     <div class="user-chip">
       <span class="sync-state" :class="syncState" :title="syncLabel">{{ syncIcon }}</span>
       <span class="user-name">👤 {{ nickname }}</span>
+      <button class="user-copy" title="复制我的用户 ID（换设备登录时用来核对）" @click="copyUserId">📋</button>
       <button class="user-switch" @click="handleSwitchUser">切换</button>
     </div>
 
@@ -448,6 +461,7 @@ onBeforeUnmount(() => {
 }
 .login-btn:disabled { opacity: 0.6; cursor: not-allowed; box-shadow: none; }
 .login-tip { margin: 14px 0 0; font-size: 11px; color: #b0b7c0; }
+.login-warn { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: #d97706; text-align: left; }
 
 /* 右上角用户标签 */
 .user-chip {
@@ -478,6 +492,18 @@ onBeforeUnmount(() => {
   font-family: inherit;
 }
 .user-switch:hover { background: #e8f2ff; }
+.user-copy {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+  background: #f4f5f7;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.user-copy:hover { background: #e9edf3; }
 
 /* 同步状态云朵 */
 .sync-state {

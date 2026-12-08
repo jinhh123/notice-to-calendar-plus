@@ -15,6 +15,7 @@ import { showToast } from '../utils/toast'
 const route = useRoute()
 const schedules = ref(loadSchedules())
 const selectedDay = ref(null)
+const editingIds = ref(new Set()) // 详情弹窗里处于「编辑态」的日程 id
 // 支持 /?view=timetable 直链（旧 /timetable 路由会重定向到这里）
 const initialView = String(route.query.view || '')
 const currentView = ref(
@@ -99,6 +100,14 @@ async function handleSend(text, fallbackStartDate = '') {
     isParsing.value = false
     chatWindowRef.value?.setLoading(false)
   }
+}
+
+const SAMPLE_TEXT = '12月15日下午3点在教学楼A101开班会，记得带笔记本'
+
+/** 首次使用引导：直接跑一遍示例，让用户看到效果 */
+async function trySample() {
+  if (isParsing.value) return
+  await handleSend(SAMPLE_TEXT)
 }
 
 /** 移动端抽屉：录入成功才收起 */
@@ -264,6 +273,30 @@ function handleExportICS() {
 
 function handleDayClick(day) {
   selectedDay.value = day
+  editingIds.value = new Set() // 每次打开新的一天，全部回到只读态
+}
+
+function toggleEdit(id) {
+  const next = new Set(editingIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  editingIds.value = next
+}
+
+function toggleDone(schedule) {
+  schedule.done = !schedule.done
+  handleSave(schedule)
+}
+
+function repeatLabel(value) {
+  if (value === 'weekly') return '每周重复'
+  if (value === 'monthly') return '每月重复'
+  return ''
+}
+
+function handleRepeatChange(schedule, event) {
+  schedule.repeat = event.target.value
+  handleSave(schedule)
 }
 
 function closeModal() {
@@ -326,7 +359,7 @@ const viewTitle = computed(() => {
 </script>
 
 <template>
-  <div class="app-layout">
+  <div class="app-layout" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <!-- 移动端抽屉遮罩：点击关闭 -->
     <div class="drawer-mask" v-if="drawerOpen" @click="drawerOpen = false"></div>
 
@@ -371,6 +404,18 @@ const viewTitle = computed(() => {
       <div class="content-body">
         <div v-if="currentView === 'calendar'" id="calendar-wrapper">
           <CalendarView :schedules="schedules" @day-click="handleDayClick" />
+
+          <!-- 空日历引导：告诉用户第一步做什么 -->
+          <div v-if="!schedules.length" class="first-guide">
+            <div class="first-guide-card">
+              <div class="first-guide-icon">👋</div>
+              <h3>把群里的通知变成日程</h3>
+              <p>把通知文本粘贴到输入框，点「发送」，就能自动变成日程。</p>
+              <button class="first-guide-btn" type="button" :disabled="isParsing" @click="trySample">
+                {{ isParsing ? '解析中…' : '试试示例' }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <div v-else-if="currentView === 'timeline'" id="timeline-wrapper">
@@ -390,7 +435,10 @@ const viewTitle = computed(() => {
             :style="{ '--accent': s.color || '#1677ff' }"
           >
             <div class="list-item-header">
-              <span class="list-title">
+              <label class="list-check" title="标记完成">
+                <input type="checkbox" :checked="Boolean(s.done)" @change="toggleDone(s)" />
+              </label>
+              <span class="list-title" :class="{ done: s.done }">
                 <span v-if="s.isImportant" class="important-badge">⚠️ 重要</span>
                 {{ s.title || '未命名日程' }}
               </span>
@@ -459,71 +507,112 @@ const viewTitle = computed(() => {
 
         <div v-else class="detail-list">
           <section v-for="s in selectedDay.schedules" :key="s.id" class="detail-card">
-            <div class="form-container">
-              <!-- 长字段：整行 -->
-              <div class="field span-2">
-                <label>标题</label>
-                <input v-model="s.title" placeholder="未命名日程" @change="handleSave(s)" />
-              </div>
-              <div class="field span-2">
-                <label>时间</label>
-                <input v-model="s.time" placeholder="如 10月15日下午2点" @change="handleSave(s)" />
-              </div>
-              <div class="field span-2">
-                <label>地点</label>
-                <input v-model="s.location" placeholder="未填写" @change="handleSave(s)" />
-              </div>
-
-              <!-- 短字段：两列并排 -->
-              <div class="field">
-                <label>单位</label>
-                <input v-model="s.unit" placeholder="未填写" @change="handleSave(s)" />
-              </div>
-              <div class="field">
-                <label>学分</label>
-                <input v-model="s.credit" placeholder="未填写" @change="handleSave(s)" />
-              </div>
-            </div>
-
-            <div class="switch-row">
-              <span class="switch-label">重要日程</span>
-              <label class="switch">
-                <input type="checkbox" v-model="s.isImportant" @change="handleSave(s)" />
-                <span class="switch-track"></span>
+            <!-- 默认只读摘要：避免误触，也减少视觉压力 -->
+            <div v-if="!editingIds.has(s.id)" class="summary">
+              <label class="summary-check" title="标记完成">
+                <input type="checkbox" :checked="Boolean(s.done)" @change="toggleDone(s)" />
               </label>
-            </div>
 
-            <div class="switch-row">
-              <span class="switch-label">持续多天</span>
-              <label class="switch">
-                <input type="checkbox" v-model="s.isDuration" @change="handleSave(s)" />
-                <span class="switch-track"></span>
-              </label>
-            </div>
-
-            <div v-if="s.isDuration" class="range-row">
-              <div class="field">
-                <label>开始</label>
-                <input type="date" v-model="s.startDate" @change="handleSave(s)" />
+              <div class="summary-main">
+                <h4 class="summary-title" :class="{ done: s.done }">
+                  <span v-if="s.isImportant" class="important-badge">⚠️ 重要</span>
+                  {{ s.title || '未命名日程' }}
+                </h4>
+                <p v-if="s.time" class="summary-line">🕐 {{ s.time }}</p>
+                <p v-if="s.location" class="summary-line">📍 {{ s.location }}</p>
+                <p v-if="s.repeat" class="summary-line">🔁 {{ repeatLabel(s.repeat) }}</p>
               </div>
-              <div class="field">
-                <label>结束</label>
-                <input type="date" v-model="s.endDate" @change="handleSave(s)" />
+
+              <div class="summary-actions">
+                <button class="summary-edit" type="button" @click="toggleEdit(s.id)">编辑</button>
               </div>
             </div>
 
-            <div class="field color-field">
-              <label>颜色</label>
-              <input type="color" v-model="s.color" @change="handleSave(s)" />
-              <span class="color-preview" :style="{ background: s.color }"></span>
-            </div>
+            <!-- 编辑态：完整表单 -->
+            <template v-else>
+              <div class="form-container">
+                <div class="field span-2">
+                  <label>标题</label>
+                  <input v-model="s.title" placeholder="未命名日程" @change="handleSave(s)" />
+                </div>
+                <div class="field span-2">
+                  <label>时间</label>
+                  <input v-model="s.time" placeholder="如 10月15日下午2点" @change="handleSave(s)" />
+                </div>
+                <div class="field span-2">
+                  <label>地点</label>
+                  <input v-model="s.location" placeholder="未填写" @change="handleSave(s)" />
+                </div>
+                <div class="field">
+                  <label>单位</label>
+                  <input v-model="s.unit" placeholder="未填写" @change="handleSave(s)" />
+                </div>
+                <div class="field">
+                  <label>学分</label>
+                  <input v-model="s.credit" placeholder="未填写" @change="handleSave(s)" />
+                </div>
+              </div>
 
-            <details class="source">
-              <summary>查看原文</summary>
-              <pre>{{ s.source }}</pre>
-            </details>
+              <div class="switch-row">
+                <span class="switch-label">重要日程</span>
+                <label class="switch">
+                  <input type="checkbox" v-model="s.isImportant" @change="handleSave(s)" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
 
-            <button class="delete-btn" @click="handleRemove(s.id)">删除此项</button>
+              <div class="switch-row">
+                <span class="switch-label">已完成</span>
+                <label class="switch">
+                  <input type="checkbox" v-model="s.done" @change="handleSave(s)" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div class="switch-row">
+                <span class="switch-label">持续多天</span>
+                <label class="switch">
+                  <input type="checkbox" v-model="s.isDuration" @change="handleSave(s)" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div v-if="s.isDuration" class="range-row">
+                <div class="field">
+                  <label>开始</label>
+                  <input type="date" v-model="s.startDate" @change="handleSave(s)" />
+                </div>
+                <div class="field">
+                  <label>结束</label>
+                  <input type="date" v-model="s.endDate" @change="handleSave(s)" />
+                </div>
+              </div>
+
+              <div class="field repeat-field">
+                <label>重复</label>
+                <select :value="s.repeat || ''" @change="handleRepeatChange(s, $event)">
+                  <option value="">不重复</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                </select>
+              </div>
+
+              <div class="field color-field">
+                <label>颜色</label>
+                <input type="color" v-model="s.color" @change="handleSave(s)" />
+                <span class="color-preview" :style="{ background: s.color }"></span>
+              </div>
+
+              <details class="source">
+                <summary>查看原文</summary>
+                <pre>{{ s.source }}</pre>
+              </details>
+
+              <div class="edit-actions">
+                <button class="edit-done" type="button" @click="toggleEdit(s.id)">完成编辑</button>
+                <button class="delete-btn" type="button" @click="handleRemove(s.id)">删除此项</button>
+              </div>
+            </template>
           </section>
         </div>
 
@@ -615,6 +704,30 @@ const viewTitle = computed(() => {
   border: 1px solid #f0f1f3; box-shadow: 0 2px 8px rgba(0,0,0,0.04);
 }
 #calendar-wrapper, #timeline-wrapper, .timetable-wrapper { height: 100%; }
+#calendar-wrapper { position: relative; }
+
+/* 桌面端折叠侧边栏后，FAB 仍然可用（移动端由 @media 控制） */
+.app-layout.sidebar-collapsed .fab { display: flex; }
+
+/* 首次使用引导（覆盖在空日历上） */
+.first-guide {
+  position: absolute; inset: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none;
+}
+.first-guide-card {
+  pointer-events: auto; width: min(360px, 90%); padding: 28px 24px;
+  text-align: center; background: #fff; border: 1px solid #e9edf3;
+  border-radius: 16px; box-shadow: 0 12px 40px rgba(15, 35, 70, 0.1);
+}
+.first-guide-icon { font-size: 38px; line-height: 1; }
+.first-guide-card h3 { margin: 10px 0 8px; font-size: 17px; font-weight: 700; }
+.first-guide-card p { margin: 0 0 16px; font-size: 12.5px; line-height: 1.7; color: #8f959e; }
+.first-guide-btn {
+  padding: 9px 20px; font-size: 13px; color: #fff; background: #1677ff;
+  border: none; border-radius: 9px; cursor: pointer; font-family: inherit;
+  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.24);
+}
 
 /* 列表视图样式 */
 .list-view { height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
@@ -633,6 +746,8 @@ const viewTitle = computed(() => {
 .list-item:hover { box-shadow: 0 8px 20px rgba(0,0,0,0.08); border-color: #e3e7ec; transform: translateY(-1px); }
 .list-item-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 .list-title { font-size: 15px; font-weight: 600; color: #1f2328; }
+.list-check input { width: 16px; height: 16px; accent-color: #12a150; cursor: pointer; }
+.list-title.done { text-decoration: line-through; color: #9aa4af; }
 .list-item-body p { margin: 4px 0; font-size: 13px; color: #6b7684; }
 
 /* 弹窗样式 */
@@ -900,6 +1015,30 @@ const viewTitle = computed(() => {
 .detail-card {
   border: 1px solid #f0f1f3; border-radius: 12px; padding: 14px 14px 12px;
   margin-bottom: 12px; background: #fff;
+}
+
+/* 详情只读摘要 */
+.summary { display: flex; align-items: flex-start; gap: 10px; }
+.summary-check { padding-top: 3px; }
+.summary-check input { width: 16px; height: 16px; accent-color: #12a150; cursor: pointer; }
+.summary-main { flex: 1; min-width: 0; }
+.summary-title { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: #1f2328; word-break: break-word; }
+.summary-title.done { text-decoration: line-through; color: #9aa4af; }
+.summary-line { margin: 2px 0; font-size: 12.5px; color: #6b7684; }
+.summary-actions { flex-shrink: 0; }
+.summary-edit {
+  padding: 5px 12px; font-size: 12px; color: #1677ff;
+  background: #f2f7ff; border: 1px solid #d6e6ff; border-radius: 7px;
+  cursor: pointer; font-family: inherit;
+}
+.edit-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.edit-done {
+  padding: 7px 16px; font-size: 12.5px; color: #fff; background: #1677ff;
+  border: none; border-radius: 8px; cursor: pointer; font-family: inherit;
+}
+.repeat-field select {
+  padding: 8px 10px; font-size: 13px; border: 1px solid #e6eaf0;
+  border-radius: 8px; font-family: inherit; background: #fff;
 }
 .detail-card:last-child { margin-bottom: 0; }
 

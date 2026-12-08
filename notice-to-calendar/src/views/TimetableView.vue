@@ -7,6 +7,8 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { withAlpha, darken } from '../modules/color'
+import { loadSchedules, saveSchedules } from '../modules/storage'
+import { getBeijingToday, dayNumberToString, weekdayOfDayNumber } from '../modules/parser'
 import { showToast } from '../utils/toast'
 import { scopedKey } from '../utils/user'
 
@@ -542,6 +544,75 @@ function deleteCourse() {
   showToast('已删除课程', 'success')
 }
 
+// ------------------------------------------------------------------ 课表 → 日历
+/** 本周第 weekday 天（1-7）的 YYYY-MM-DD */
+function dateOfThisWeek(weekday) {
+  const today = getBeijingToday()
+  const [y, m, d] = today.split('-').map(Number)
+  const todayNum = Math.floor(Date.UTC(y, m - 1, d) / 86400000)
+  const monday = todayNum - (weekdayOfDayNumber(todayNum) - 1)
+  return dayNumberToString(monday + (weekday - 1))
+}
+
+/** 把当前课表批量写进日历（本周），标题带「每周重复」标识 */
+function addWeekToCalendar() {
+  if (!courses.value.length) {
+    showToast('课表还是空的，先导入课程', 'error')
+    return
+  }
+
+  const list = loadSchedules()
+  const existing = new Set(list.map(s => `${s.title}|${s.startDate || ''}`))
+  const next = [...list]
+  let added = 0
+  let skipped = 0
+
+  for (const course of courses.value) {
+    const dateStr = dateOfThisWeek(course.weekday)
+    const title = `${course.name}（每周重复）`
+
+    if (existing.has(`${title}|${dateStr}`)) {
+      skipped += 1
+      continue
+    }
+
+    const start = Math.min(...course.sections)
+    const end = Math.max(...course.sections)
+    const startTime = SECTION_TIMES[start - 1]?.split('-')[0] || ''
+    const endTime = SECTION_TIMES[end - 1]?.split('-')[1] || ''
+
+    next.push({
+      id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      title,
+      time: `${dateStr} ${startTime}-${endTime}`.trim(),
+      location: course.location || '',
+      items: [],
+      unit: '',
+      credit: '',
+      isImportant: false,
+      isDuration: false,
+      startDate: dateStr,
+      endDate: '',
+      color: '#1677ff',
+      source: `课表导入：${course.name} ${start}-${end} 节`,
+      repeat: 'weekly',
+      done: false
+    })
+    existing.add(`${title}|${dateStr}`)
+    added += 1
+  }
+
+  if (!added) {
+    showToast(`本周课表已在日历里（${skipped} 条已存在）`, 'info')
+    return
+  }
+
+  saveSchedules(next)
+  // 通知 HomeView 重新读取日程，日历立即刷新
+  window.dispatchEvent(new CustomEvent('kb:data-replaced'))
+  showToast(`已加入 ${added} 条${skipped ? `，跳过 ${skipped} 条重复` : ''}`, 'success')
+}
+
 onMounted(() => {
   courses.value = loadCourses()
 })
@@ -557,7 +628,10 @@ onMounted(() => {
         <button class="week-btn" aria-label="下一周" @click="shiftWeek(1)">›</button>
         <button class="week-today" @click="weekOffset = 0">本周</button>
       </div>
-      <button class="import-btn" @click="openImport">导入课表</button>
+      <div class="toolbar-actions">
+        <button class="calendar-btn" type="button" @click="addWeekToCalendar">加入日历</button>
+        <button class="import-btn" @click="openImport">导入课表</button>
+      </div>
     </header>
 
     <!-- 课表：横向滚动 + CSS Grid -->
@@ -809,12 +883,18 @@ onMounted(() => {
 }
 .week-today:hover { color: #1677ff; border-color: #b3d4ff; }
 
+.toolbar-actions { display: flex; gap: 8px; }
 .import-btn {
   padding: 8px 16px; font-size: 13px; color: #fff; background: #1677ff;
   border: none; border-radius: 9px; cursor: pointer; font-family: inherit;
   box-shadow: 0 4px 12px rgba(22, 119, 255, 0.24);
 }
 .import-btn:hover { background: #0f5fd6; }
+.calendar-btn {
+  padding: 8px 14px; font-size: 13px; color: #1677ff; background: #f2f7ff;
+  border: 1px solid #d6e6ff; border-radius: 9px; cursor: pointer; font-family: inherit;
+}
+.calendar-btn:hover { background: #e8f2ff; border-color: #b3d4ff; }
 
 /* 横向滚动容器 */
 .timetable-scroll {

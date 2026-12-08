@@ -7,6 +7,9 @@
  * 让 AI 给出一个「纯物理、2 分钟内能完成」的动作 + 一句鼓励。
  */
 import { computed, onMounted, ref } from 'vue'
+import { addSchedule } from '../modules/storage'
+import { getBeijingToday } from '../modules/parser'
+import { showToast } from '../utils/toast'
 import { scopedKey } from '../utils/user'
 
 const STORAGE_KEY = 'kickstarter_tasks_v1'
@@ -255,6 +258,31 @@ async function refreshAction() {
   await requestAction(task)
 }
 
+/** 把当前任务 + 动作加入今天的日程，形成闭环 */
+function addToToday() {
+  const data = result.value
+  if (!data) return
+
+  const today = getBeijingToday()
+  addSchedule({
+    title: data.task,
+    time: today,
+    location: '',
+    items: [data.action],
+    unit: '',
+    credit: '',
+    isImportant: false,
+    isDuration: false,
+    startDate: today,
+    endDate: '',
+    color: '#12a150',
+    source: `破冰动作：${data.action}\n鼓励：${data.cheer || ''}`,
+    done: false
+  })
+
+  showToast(`已加入今日日程：${data.task}`, 'success', 3500)
+}
+
 onMounted(() => {
   tasks.value = loadTasks()
   streak.value = loadStreak()
@@ -320,6 +348,8 @@ onMounted(() => {
             <button class="ghost-btn" :disabled="loading" @click="refreshAction">换一个</button>
             <button class="done-btn" @click="markDone">✅ 我做到了</button>
           </div>
+
+          <button class="add-today-btn" type="button" @click="addToToday">📅 加入今日日程</button>
         </div>
       </transition>
 
@@ -421,6 +451,13 @@ onMounted(() => {
 .result-action { margin-top: 8px; font-size: 20px; line-height: 1.5; font-weight: 700; color: #1f2328; word-break: break-word; }
 .result-cheer { margin-top: 10px; font-size: 13px; color: #6b7684; }
 .result-tip { margin-top: 8px; font-size: 11px; color: #9aa4af; }
+.add-today-btn {
+  width: 100%; margin-top: 10px; padding: 8px;
+  font-size: 12.5px; color: #12a150; background: #eefaf2;
+  border: 1px solid #c9efd7; border-radius: 9px;
+  cursor: pointer; font-family: inherit;
+}
+.add-today-btn:hover { background: #e2f6ea; }
 
 .result-actions { display: flex; gap: 8px; margin-top: 12px; }
 .ghost-btn {

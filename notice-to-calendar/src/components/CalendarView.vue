@@ -21,6 +21,17 @@ const MAX_SINGLES = 3 // 单日文字列表最多显示几条
 const viewMode = ref('month')
 const weekOffset = ref(0)
 
+// 顶部搜索：按标题/地点过滤
+const searchQuery = ref('')
+const visibleSchedules = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return props.schedules
+  return props.schedules.filter(s =>
+    String(s.title || '').toLowerCase().includes(q) ||
+    String(s.location || '').toLowerCase().includes(q)
+  )
+})
+
 const monthLabel = computed(() => `${currentYear.value}年${currentMonth.value + 1}月`)
 
 function prevMonth() {
@@ -61,7 +72,7 @@ const scheduleIndex = computed(() => {
   const singleMap = new Map()
   const durationList = []
 
-  for (const s of props.schedules) {
+  for (const s of visibleSchedules.value) {
     if (s.isDuration && s.startDate && s.endDate) {
       durationList.push(s)
       continue
@@ -229,6 +240,16 @@ function stopResize() {
       <span class="count">{{ viewMode === 'week' ? weekCount : monthCount }} 项日程</span>
     </header>
 
+    <div class="search-row">
+      <input
+        v-model="searchQuery"
+        class="search-input"
+        type="search"
+        placeholder="搜索标题或地点…"
+        aria-label="搜索日程"
+      />
+    </div>
+
     <div v-if="viewMode === 'month'" class="calendar-scroll-wrapper">
       <div class="calendar-grid">
         <div class="weekday-cell" v-for="w in weekDays" :key="w">{{ w }}</div>
@@ -251,7 +272,7 @@ function stopResize() {
               v-for="s in day.shownDuration"
               :key="'bar-' + s.id"
               class="bar"
-              :class="{ mid: s.startDate !== day.dateStr && s.endDate !== day.dateStr }"
+              :class="{ mid: s.startDate !== day.dateStr && s.endDate !== day.dateStr, done: s.done }"
               :style="{ backgroundColor: withAlpha(s.color, 0.16), color: darken(s.color) }"
             >
               <span class="bar-title">{{ s.title || '未命名日程' }}</span>
@@ -266,6 +287,7 @@ function stopResize() {
               v-for="s in day.shownSingle"
               :key="'ev-' + s.id"
               class="event"
+              :class="{ done: s.done }"
               @click.stop="handleDayClick(day)"
             >
               <span
@@ -305,6 +327,7 @@ function stopResize() {
             v-for="s in d.all"
             :key="s.id"
             class="week-card"
+            :class="{ done: s.done }"
             :style="{ '--accent': s.color || '#1677ff' }"
             @click="handleDayClick(d)"
           >
@@ -372,6 +395,24 @@ function stopResize() {
 }
 
 .count { justify-self: end; font-size: 12px; color: #a1a8b3; }
+
+/* ---------- 搜索 ---------- */
+.search-row { margin-bottom: 10px; flex-shrink: 0; }
+.search-input {
+  width: 100%; box-sizing: border-box; padding: 8px 12px;
+  font-size: 12.5px; font-family: inherit; color: #1f2328;
+  background: #f7f9fc; border: 1px solid #e6eaf0;
+  border-radius: 9px; outline: none;
+}
+.search-input:focus {
+  background: #fff; border-color: #91caff;
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.1);
+}
+
+/* 已完成：降低存在感 */
+.bar.done, .event.done { opacity: 0.55; text-decoration: line-through; }
+.week-card.done { opacity: 0.6; }
+.week-card.done .week-card-title { text-decoration: line-through; }
 
 /* ---------- 周视图（7 列日程卡片，不做时间轴） ---------- */
 .week-scroll { flex: 1; min-height: 0; overflow: auto; }
