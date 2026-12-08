@@ -26,6 +26,8 @@ const sidebarCollapsed = ref(false) // 新增：控制侧边栏折叠
 const chatWindowRef = ref(null) // 新增：用于向聊天窗口回写提示消息
 const isParsing = ref(false) // 解析中：防重复提交
 const drawerOpen = ref(false) // 移动端抽屉是否展开
+const quickAddOpen = ref(false) // 移动端「录入日程」底部抽屉
+const quickText = ref('') // 底部抽屉的输入内容
 
 // 日程的日期键：持续日程取 startDate，单日日程从 time 归一化
 function dateKey(s) {
@@ -39,9 +41,10 @@ function isDuplicate(item) {
   return schedules.value.some(s => (s.title || '') === (item.title || '') && dateKey(s) === key)
 }
 
+/** 返回 true 表示成功写入，false 表示重复/失败（供移动端抽屉决定是否收起） */
 async function handleSend(text) {
   // ChatWindow 已禁用按钮，这里再挡一次，防止任何途径的重复触发
-  if (isParsing.value) return
+  if (isParsing.value) return false
   isParsing.value = true
 
   try {
@@ -56,7 +59,8 @@ async function handleSend(text) {
     // 去重：已存在则不重复写入
     if (isDuplicate(parsed)) {
       chatWindowRef.value?.addAiMessage('⚠️ 该日程已存在：' + parsed.title)
-      return
+      showToast('该日程已存在', 'info')
+      return false
     }
 
     // 只有通过校验才写入存储
@@ -69,14 +73,29 @@ async function handleSend(text) {
 
     // 成功反馈
     chatWindowRef.value?.addAiMessage('✅ 已添加：' + parsed.title)
+    showToast('已添加：' + parsed.title, 'success')
+    return true
   } catch (err) {
     // 解析异常 / 文本无效，统一拦在这里：只提示，绝不落库
     console.error('解析失败:', err)
     chatWindowRef.value?.addAiMessage('❌ 未识别到有效的时间信息，请补充具体的日期或时间。')
+    showToast('未识别到有效的时间信息，请补充日期', 'error')
+    return false
   } finally {
     // 无论成功失败都要解锁，否则按钮会一直停在「解析中…」
     isParsing.value = false
     chatWindowRef.value?.setLoading(false)
+  }
+}
+
+/** 移动端抽屉：录入成功才收起 */
+async function handleQuickSend() {
+  const text = quickText.value.trim()
+  if (!text || isParsing.value) return
+  const ok = await handleSend(text)
+  if (ok) {
+    quickText.value = ''
+    quickAddOpen.value = false
   }
 }
 function handleRemove(id) {
@@ -296,6 +315,34 @@ const viewTitle = computed(() => {
       </div>
     </main>
 
+    <!-- 移动端 FAB：录入日程（窄屏显示，桌面隐藏） -->
+    <button class="fab" type="button" aria-label="录入日程" @click="quickAddOpen = true">＋</button>
+
+    <!-- 移动端底部抽屉：录入日程 -->
+    <div v-if="quickAddOpen" class="sheet-mask" @click.self="quickAddOpen = false">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <header class="sheet-head">
+          <h3>录入日程</h3>
+          <button class="sheet-close" type="button" aria-label="关闭" @click="quickAddOpen = false">✕</button>
+        </header>
+        <textarea
+          v-model="quickText"
+          class="sheet-textarea"
+          rows="5"
+          placeholder="粘贴通知文本，例如：11月30日下午3点在教学楼A101开班会"
+        ></textarea>
+        <button
+          class="sheet-send"
+          type="button"
+          :disabled="isParsing || !quickText.trim()"
+          @click="handleQuickSend"
+        >
+          {{ isParsing ? '解析中…' : '发送' }}
+        </button>
+      </div>
+    </div>
+
     <!-- 日程详情弹窗 -->
     <div class="modal-overlay" v-if="selectedDay" @click.self="closeModal">
       <div class="modal-content">
@@ -305,7 +352,12 @@ const viewTitle = computed(() => {
           <button class="modal-close" aria-label="关闭" @click="closeModal">✕</button>
         </header>
 
-        <div class="detail-list">
+        <div v-if="!selectedDay.schedules.length" class="empty-day">
+          <span class="empty-day-icon">🗓️</span>
+          <p>当天没有日程</p>
+        </div>
+
+        <div v-else class="detail-list">
           <section v-for="s in selectedDay.schedules" :key="s.id" class="detail-card">
             <div class="form-container">
               <!-- 长字段：整行 -->
@@ -479,6 +531,126 @@ const viewTitle = computed(() => {
   border: 1px solid #f0f1f3; box-shadow: 0 16px 48px rgba(0,0,0,0.18);
   overflow: hidden;
 }
+
+/* ================= 移动端 FAB + 底部抽屉 ================= */
+.fab {
+  position: fixed;
+  right: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 90;
+  width: 56px;
+  height: 56px;
+  display: none; /* 桌面隐藏，窄屏显示 */
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 28px;
+  line-height: 1;
+  color: #fff;
+  background: linear-gradient(135deg, #1677ff 0%, #12a150 100%);
+  border: none;
+  border-radius: 50%;
+  box-shadow: 0 10px 26px rgba(22, 119, 255, 0.35);
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.fab:active { transform: scale(0.94); }
+
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(17, 24, 39, 0.45);
+  backdrop-filter: blur(2px);
+}
+.sheet {
+  width: 100%;
+  max-width: 560px;
+  padding: 10px 18px calc(18px + env(safe-area-inset-bottom));
+  background: #fff;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.18);
+  box-sizing: border-box;
+  animation: sheet-up 0.22s ease;
+}
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+.sheet-handle {
+  width: 44px;
+  height: 4px;
+  margin: 0 auto 10px;
+  background: #e2e7ee;
+  border-radius: 999px;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.sheet-head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+.sheet-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #f4f5f7;
+  color: #8f959e;
+  cursor: pointer;
+  font-size: 13px;
+}
+.sheet-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-family: inherit;
+  color: #1f2328;
+  background: #f7f9fc;
+  border: 1px solid #e6eaf0;
+  border-radius: 12px;
+  outline: none;
+  resize: none;
+}
+.sheet-textarea:focus {
+  background: #fff;
+  border-color: #91caff;
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12);
+}
+.sheet-send {
+  width: 100%;
+  margin-top: 12px;
+  padding: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  background: #1677ff;
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  box-shadow: 0 6px 18px rgba(22, 119, 255, 0.28);
+}
+.sheet-send:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+
+/* 当天无日程 */
+.empty-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 20px;
+  color: #9aa4af;
+}
+.empty-day-icon { font-size: 36px; }
+.empty-day p { margin: 0; font-size: 13px; }
 
 /* 头部 */
 .modal-head {
@@ -673,9 +845,22 @@ pre {
     flex: 1; min-width: 0; font-size: 17px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  /* 按钮独占一行，避免和标题抢宽度被裁切 */
-  .actions { flex: 1 0 100%; justify-content: flex-start; gap: 6px; }
-  .export { padding: 7px 12px; font-size: 12px; border-radius: 8px; }
+  /* 手机上隐藏 .ics，仅保留缩小的图片导出，把空间让给标题 */
+  .actions { flex: 0 0 auto; justify-content: flex-end; gap: 6px; }
+  .export.ghost { display: none; }
+  .export { padding: 6px 10px; font-size: 11px; border-radius: 8px; }
+
+  /* 录入日程 FAB */
+  .fab { display: flex; }
+
+  /* 详情弹窗在手机上变成底部抽屉 */
+  .modal-overlay { align-items: flex-end; padding: 0; }
+  .modal-content {
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+  }
 
   .content-body { padding: 10px; border-radius: 10px; }
   .nav-item { padding: 11px 12px; } /* 放大触控区域 */

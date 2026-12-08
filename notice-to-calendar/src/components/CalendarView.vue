@@ -104,9 +104,8 @@ function cellTitle(day) {
 }
 
 function handleDayClick(day) {
-  if (day.all.length) {
-    emit('day-click', { day: day.day, dateStr: day.dateStr, schedules: day.all })
-  }
+  // 任意一天都弹出当日清单（空天由父组件显示「当天没有日程」）
+  emit('day-click', { day: day.day, dateStr: day.dateStr, schedules: day.all || [] })
 }
 
 // 右下角拖拽调整大小（带边界限制）
