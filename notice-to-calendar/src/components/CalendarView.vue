@@ -491,9 +491,13 @@ function stopResize() {
   padding: 8px; background: #fbfcfd;
   border: 1px solid #f0f2f5; border-radius: 10px;
   min-height: 120px;
+  min-width: 0;
+  overflow: hidden;
 }
 .week-card {
   display: flex; flex-direction: column; gap: 2px;
+  min-width: 0;
+  overflow: hidden;
   padding: 8px 10px; background: #fff;
   border-left: 3px solid var(--accent, #1677ff);
   border-radius: 8px;
@@ -502,8 +506,25 @@ function stopResize() {
   transition: box-shadow 0.16s ease;
 }
 .week-card:hover { box-shadow: 0 4px 12px rgba(15, 35, 70, 0.08); }
-.week-card-title { font-size: 12px; font-weight: 600; color: #1f2328; word-break: break-word; }
-.week-card-time { font-size: 10px; color: #8f959e; }
+/* 标题：单行省略，绝不撑破卡片 */
+.week-card-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2328;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 时间：允许换行，长日期按字符断行，不会横向溢出 */
+.week-card-time {
+  display: block;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #8f959e;
+  white-space: normal;
+  word-break: break-all;
+}
 .week-empty {
   padding: 10px; font-size: 14px; color: #c4cad2;
   background: transparent; border: 1px dashed #e2e7ee; border-radius: 8px;

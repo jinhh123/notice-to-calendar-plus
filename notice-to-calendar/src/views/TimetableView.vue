@@ -894,7 +894,13 @@ onMounted(() => {
   color: #57606a; font-size: 16px; cursor: pointer; font-family: inherit;
 }
 .week-btn:hover { background: #f2f7ff; color: #1677ff; border-color: #b3d4ff; }
-.week-label { min-width: 190px; text-align: center; font-size: 13px; font-weight: 600; }
+.week-label {
+  min-width: 190px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .week-today {
   padding: 5px 10px; font-size: 12px; color: #57606a; background: #fff;
   border: 1px solid #e6eaf0; border-radius: 8px; cursor: pointer; font-family: inherit;
@@ -1135,8 +1141,25 @@ select.cell-input { cursor: pointer; }
   .course { margin: 2px; padding: 5px 6px; min-height: 40px; }
   .course-name { font-size: 11px; }
   .course-loc { font-size: 9px; }
-  .week-switch { flex: 1; }
-  .week-label { min-width: 0; flex: 1; font-size: 12px; }
+  /* 课表头部：周切换独占一行，文字禁止竖排，空间不够时横向滚动 */
+  .toolbar { flex-wrap: wrap; gap: 8px; }
+  .week-switch {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .week-switch::-webkit-scrollbar { display: none; }
+  .week-label {
+    min-width: 0;
+    flex: 1;
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .week-btn { width: 28px; height: 28px; flex-shrink: 0; }
+  .week-today { padding: 4px 8px; font-size: 11px; flex-shrink: 0; }
+  .toolbar-actions { flex: 1 1 100%; justify-content: flex-end; }
   .import-btn { flex-shrink: 0; }
   /* 预览表格在窄屏横向滚动，避免四列挤成一条 */
   .preview-table { min-width: 520px; }
