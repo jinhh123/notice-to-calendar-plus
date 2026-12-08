@@ -7,6 +7,7 @@ import TimelineView from '../components/TimelineView.vue'
 import TimetableView from './TimetableView.vue'
 import KickstarterView from './KickstarterView.vue'
 import ControlView from './ControlView.vue'
+import SettingsView from './SettingsView.vue'
 import {
   parseText,
   normalizeDate,
@@ -28,7 +29,7 @@ const editingIds = ref(new Set()) // 详情弹窗里处于「编辑态」的日�
 const guideDismissed = ref(false) // 首次引导是否已被关闭
 // 支持 /?view=timetable 直链（旧 /timetable 路由会重定向到这里）
 const initialView = String(route.query.view || '')
-const VIEWS = ['calendar', 'timeline', 'list', 'timetable', 'kickstarter', 'console']
+const VIEWS = ['calendar', 'timeline', 'list', 'timetable', 'kickstarter', 'console', 'settings']
 const currentView = ref(VIEWS.includes(initialView) ? initialView : 'calendar')
 const sidebarCollapsed = ref(false) // 新增：控制侧边栏折叠
 const chatWindowRef = ref(null) // 新增：用于向聊天窗口回写提示消息
@@ -358,10 +359,9 @@ function switchView(view) {
   router.replace({ query }).catch(() => {})
 }
 
-/** 设置面板是 App.vue 里的全局弹窗，这里用事件通知它打开 */
+/** 右上角 ⚙️ 在 App.vue 里，通过事件让这里切到内嵌设置视图 */
 function openSettingsPanel() {
-  drawerOpen.value = false
-  window.dispatchEvent(new CustomEvent('kb:open-settings'))
+  switchView('settings')
 }
 
 // 弹窗打开期间锁定 body 滚动，避免背景日历跟着手指滑动
@@ -392,6 +392,7 @@ function dismissGuide() {
 
 onMounted(() => {
   window.addEventListener('kb:data-replaced', reloadSchedules)
+  window.addEventListener('kb:open-settings', openSettingsPanel)
   try {
     guideDismissed.value = localStorage.getItem(scopedKey('guide_dismissed')) === '1'
   } catch {
@@ -401,6 +402,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('kb:data-replaced', reloadSchedules)
+  window.removeEventListener('kb:open-settings', openSettingsPanel)
   document.body.style.overflow = bodyOverflowBackup
   if (undoTimer) {
     clearTimeout(undoTimer)
@@ -426,6 +428,7 @@ const viewTitle = computed(() => {
   if (currentView.value === 'timetable') return '我的课表'
   if (currentView.value === 'kickstarter') return '破冰助手'
   if (currentView.value === 'console') return '知识库控制台'
+  if (currentView.value === 'settings') return '设置'
   return currentView.value === 'calendar' ? '我的日程' : '所有日程清单'
 })
 </script>
@@ -453,8 +456,12 @@ const viewTitle = computed(() => {
         <a class="nav-item" :class="{ active: currentView === 'console' }" @click="switchView('console')">🧭 控制台</a>
         <a class="nav-item" :class="{ active: currentView === 'kickstarter' }" @click="switchView('kickstarter')">🧊 破冰</a>
 
-        <!-- 设置固定放在最下面 -->
-        <a class="nav-item settings-nav" @click="openSettingsPanel">⚙️ 设置</a>
+        <!-- 设置固定放在最下面，直接切到内嵌设置视图 -->
+        <a
+          class="nav-item settings-nav"
+          :class="{ active: currentView === 'settings' }"
+          @click="switchView('settings')"
+        >⚙️ 设置</a>
       </nav>
       
       <div class="sidebar-bottom" v-show="!sidebarCollapsed">
@@ -509,6 +516,10 @@ const viewTitle = computed(() => {
 
         <div v-else-if="currentView === 'console'" class="embed-wrapper">
           <ControlView embedded />
+        </div>
+
+        <div v-else-if="currentView === 'settings'" class="embed-wrapper">
+          <SettingsView />
         </div>
 
         <div v-else class="list-view">

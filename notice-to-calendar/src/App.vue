@@ -59,91 +59,6 @@ const syncLabel = computed(() => {
   return '已同步'
 })
 
-// ------------------------------------------------------------------ 设置面板
-const APP_VERSION = 'v0.5-release'
-const showSettings = ref(false)
-const clearArmed = ref(false) // 清空数据的二次确认态
-
-function openSettings() {
-  showSettings.value = true
-  clearArmed.value = false
-}
-
-function closeSettings() {
-  showSettings.value = false
-  clearArmed.value = false
-}
-
-/** 导出当前用户的全部日程为 CSV */
-function exportCsv() {
-  const list = loadSchedules()
-  if (!list.length) {
-    showToast('还没有日程可导出', 'error')
-    return
-  }
-
-  const header = [
-    '标题', '时间', '地点', '单位', '学分',
-    '重要', '持续', '开始', '结束', '已完成', '重复', '颜色', '原文'
-  ]
-  const rows = list.map(s => [
-    s.title || '',
-    s.time || '',
-    s.location || '',
-    s.unit || '',
-    s.credit || '',
-    s.isImportant ? '是' : '否',
-    s.isDuration ? '是' : '否',
-    s.startDate || '',
-    s.endDate || '',
-    s.done ? '是' : '否',
-    s.repeat || '',
-    s.color || '',
-    s.source || ''
-  ])
-
-  const csv = [header, ...rows]
-    .map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
-    .join('\r\n')
-
-  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `通知随手记_日程_${getBeijingToday()}.csv`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
-  showToast(`已导出 ${list.length} 条日程`, 'success')
-}
-
-/** 清空当前用户的本地数据（需点两次确认，云端不删除） */
-function clearAllData() {
-  if (!clearArmed.value) {
-    clearArmed.value = true
-    setTimeout(() => {
-      clearArmed.value = false
-    }, 4000)
-    return
-  }
-
-  const userId = loadUserId()
-  if (!userId) return
-
-  const prefix = `${userId}_`
-  try {
-    Object.keys(localStorage)
-      .filter(key => key.startsWith(prefix))
-      .forEach(key => localStorage.removeItem(key))
-  } catch {
-    // 忽略
-  }
-
-  showToast('已清空本地数据', 'success')
-  setTimeout(() => window.location.reload(), 900)
-}
-
 // ------------------------------------------------------------------ 日程提醒
 function checkReminders() {
   if (!('Notification' in window) || Notification.permission !== 'granted') return
@@ -493,6 +408,11 @@ async function copyUserId() {
   }
 }
 
+/** 设置视图在 HomeView 里，用事件通知它切换过去 */
+function goSettings() {
+  window.dispatchEvent(new CustomEvent('kb:open-settings'))
+}
+
 function handleSwitchUser() {
   clearUser()
   nickname.value = ''
@@ -506,8 +426,6 @@ onMounted(async () => {
   window.addEventListener('kb:data-changed', onDataChanged)
   window.addEventListener('online', onOnline)
   window.addEventListener('beforeinstallprompt', onBeforeInstall)
-  // 侧边栏「设置」在 HomeView 里，用事件通知这里打开全局设置弹窗
-  window.addEventListener('kb:open-settings', openSettings)
 
   if (!needLogin.value) {
     if (!loadUserId()) {
@@ -531,7 +449,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('kb:data-changed', onDataChanged)
   window.removeEventListener('online', onOnline)
   window.removeEventListener('beforeinstallprompt', onBeforeInstall)
-  window.removeEventListener('kb:open-settings', openSettings)
   if (pushTimer) clearTimeout(pushTimer)
   if (retryTimer) {
     clearInterval(retryTimer)
@@ -579,7 +496,7 @@ onBeforeUnmount(() => {
       <span class="sync-state" :class="syncState" :title="syncLabel">{{ syncIcon }}</span>
       <span class="user-name">👤 {{ nickname }}</span>
       <button class="user-copy" title="复制我的用户 ID（换设备登录时用来核对）" @click="copyUserId">📋</button>
-      <button class="user-copy" title="设置" @click="openSettings">⚙️</button>
+      <button class="user-copy" title="设置" @click="goSettings">⚙️</button>
       <button class="user-switch" @click="handleSwitchUser">切换</button>
     </div>
 
@@ -594,72 +511,6 @@ onBeforeUnmount(() => {
       <span class="install-text">📲 把「通知随手记」添加到主屏幕，随时查日程</span>
       <button type="button" class="install-add" @click="installPwa">添加</button>
       <button type="button" class="install-close" aria-label="关闭" @click="showInstallHint = false">✕</button>
-    </div>
-
-    <!-- 设置面板 -->
-    <div v-if="showSettings" class="settings-mask" @click.self="closeSettings">
-      <div class="settings-card">
-        <header class="settings-head">
-          <h2>设置</h2>
-          <button class="settings-close" aria-label="关闭" @click="closeSettings">✕</button>
-        </header>
-
-        <div class="settings-row">
-          <div class="settings-info">
-            <strong>我的用户 ID</strong>
-            <p>{{ loadUserId() }}</p>
-          </div>
-          <button class="settings-btn" @click="copyUserId">复制</button>
-        </div>
-
-        <div class="settings-row">
-          <div class="settings-info">
-            <strong>导出全部日程</strong>
-            <p>下载为 CSV，可用 Excel 打开</p>
-          </div>
-          <button class="settings-btn" @click="exportCsv">导出</button>
-        </div>
-
-        <div class="settings-row danger">
-          <div class="settings-info">
-            <strong>清空所有数据</strong>
-            <p>只清空本地，云端不删除；需点两次确认</p>
-          </div>
-          <button class="settings-btn danger" @click="clearAllData">
-            {{ clearArmed ? '再点一次' : '清空' }}
-          </button>
-        </div>
-
-        <div class="settings-about">
-          <h3>关于与反馈</h3>
-
-          <div class="settings-row">
-            <div class="settings-info">
-              <strong>当前版本</strong>
-              <p>{{ APP_VERSION }}</p>
-            </div>
-            <a
-              class="settings-btn"
-              href="https://github.com/jinhh123/notice-to-calendar-plus/issues"
-              target="_blank"
-              rel="noreferrer"
-            >反馈意见</a>
-          </div>
-
-          <div class="settings-info changelog">
-            <strong>更新日志</strong>
-            <ul>
-              <li>v0.5 · 重复日程生效、通知提醒、CSV 导出、密码加固</li>
-              <li>v0.4 · 课表智能解析、周视图、删除撤销、同步状态</li>
-              <li>v0.3 · 移动端 FAB 录入、日历任意天查询</li>
-            </ul>
-          </div>
-        </div>
-
-        <footer class="settings-foot">
-          <button class="settings-btn" @click="closeSettings">关闭</button>
-        </footer>
-      </div>
     </div>
 
     <RouterView />
@@ -836,62 +687,5 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* 设置面板 */
-.settings-mask {
-  position: fixed; inset: 0; z-index: 200;
-  display: flex; align-items: center; justify-content: center;
-  padding: 20px; background: rgba(17, 24, 39, 0.45);
-  backdrop-filter: blur(2px);
-}
-.settings-card {
-  width: min(460px, 100%); max-height: 86vh; overflow-y: auto;
-  padding: 20px 22px; background: #fff; border-radius: 16px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
-}
-.settings-head {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 10px;
-}
-.settings-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
-.settings-close {
-  width: 28px; height: 28px; padding: 0; font-size: 12px;
-  color: #8f959e; background: #f4f5f7; border: none;
-  border-radius: 50%; cursor: pointer;
-}
-.settings-row {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 14px; padding: 14px 0; border-top: 1px solid #f0f2f5;
-}
-.settings-info { min-width: 0; }
-.settings-info strong { display: block; font-size: 13.5px; color: #1f2328; }
-.settings-info p {
-  margin: 4px 0 0; font-size: 11.5px; line-height: 1.5;
-  color: #8f959e; word-break: break-all;
-}
-.settings-btn {
-  flex-shrink: 0; padding: 7px 14px; font-size: 12.5px;
-  color: #1677ff; background: #f2f7ff; border: 1px solid #d6e6ff;
-  border-radius: 8px; cursor: pointer; font-family: inherit;
-}
-.settings-btn:hover { background: #e8f2ff; }
-.settings-btn.danger { color: #dc2626; background: #fff5f4; border-color: #ffd6d2; }
-.settings-btn.danger:hover { background: #ffeceb; }
-.settings-foot {
-  display: flex; justify-content: flex-end;
-  padding-top: 14px; border-top: 1px solid #f0f2f5;
-}
 
-/* 关于与反馈 */
-.settings-about { border-top: 1px solid #f0f2f5; }
-.settings-about h3 {
-  margin: 14px 0 0; font-size: 12px; font-weight: 700;
-  color: #8f959e; letter-spacing: 0.04em;
-}
-.settings-about .settings-row { border-top: none; }
-.settings-info.changelog ul {
-  margin: 6px 0 12px; padding-left: 16px;
-  font-size: 11.5px; line-height: 1.9; color: #6b7684;
-}
-.settings-info.changelog li { margin: 0; }
-a.settings-btn { display: inline-flex; align-items: center; text-decoration: none; }
 </style>
