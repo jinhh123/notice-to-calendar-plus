@@ -67,12 +67,73 @@ function nextWeek() {
   weekOffset.value += 1
 }
 
+/** 北京时间「今天」的天序号 */
+function todayNumber() {
+  const today = getBeijingToday()
+  const [y, m, d] = today.split('-').map(Number)
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000)
+}
+
+/** 月视图 42 格 + 周视图 7 天的并集，保证切月/切周都被覆盖 */
+function expandRange() {
+  const monthStartNum = Math.floor(Date.UTC(currentYear.value, currentMonth.value, 1) / 86400000)
+  const monthOffset = weekdayOfDayNumber(monthStartNum) - 1
+  const monthFrom = monthStartNum - monthOffset
+  const monthTo = monthFrom + 41
+
+  const todayNum = todayNumber()
+  const weekFrom = todayNum - (weekdayOfDayNumber(todayNum) - 1) + weekOffset.value * 7
+  const weekTo = weekFrom + 6
+
+  return { from: Math.min(monthFrom, weekFrom), to: Math.max(monthTo, weekTo) }
+}
+
+/**
+ * 重复日程动态展开：不改底层数据，只在渲染时按周生成虚拟条目。
+ * 虚拟条目带 _virtual / _originId，HomeView 编辑/删除时映射回原始日程。
+ */
+function expandRepeating(list, fromNum, toNum) {
+  const out = []
+  for (const s of list) {
+    if (s.repeat !== 'weekly') {
+      out.push(s)
+      continue
+    }
+    const base = s.startDate || normalizeDate(s.time)
+    if (!base) {
+      out.push(s)
+      continue
+    }
+
+    const [y, m, d] = base.split('-').map(Number)
+    const baseNum = Math.floor(Date.UTC(y, m - 1, d) / 86400000)
+    let k = Math.ceil((fromNum - baseNum) / 7)
+    if (k < 0) k = 0
+
+    for (let n = baseNum + k * 7; n <= toNum; n += 7) {
+      const dateStr = dayNumberToString(n)
+      out.push({
+        ...s,
+        id: `${s.id}#${dateStr}`,
+        _virtual: true,
+        _originId: s.id,
+        startDate: dateStr,
+        endDate: '',
+        time: dateStr
+      })
+    }
+  }
+  return out
+}
+
 // 日程索引：单日按 dateStr 分组，持续日程单独存（月/周视图共用）
 const scheduleIndex = computed(() => {
   const singleMap = new Map()
   const durationList = []
+  const { from, to } = expandRange()
+  const expanded = expandRepeating(visibleSchedules.value, from, to)
 
-  for (const s of visibleSchedules.value) {
+  for (const s of expanded) {
     if (s.isDuration && s.startDate && s.endDate) {
       durationList.push(s)
       continue
@@ -130,12 +191,6 @@ const monthCount = computed(() => {
 })
 
 // ------------------------------------------------------------------ 周视图
-/** 北京时间「今天」的天序号 */
-function todayNumber() {
-  const today = getBeijingToday()
-  const [y, m, d] = today.split('-').map(Number)
-  return Math.floor(Date.UTC(y, m - 1, d) / 86400000)
-}
 
 // 本周 7 天（周一为起点）：独立计算，不做月→周转换，避免边界 bug
 const weekList = computed(() => {

@@ -142,11 +142,16 @@ function onSheetFocus() {
     sheetTextareaRef.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, 300)
 }
-function handleRemove(id) {
-  const item = schedules.value.find(s => s.id === id)
+function handleRemove(id, originId) {
+  const targetId = originId || id
+  const item = schedules.value.find(s => s.id === targetId)
   if (!item) return
   // 不直接用 confirm()：先弹自定义确认条，确认后再删并给 5 秒撤销
-  pendingDelete.value = { id, title: item.title || '未命名日程' }
+  pendingDelete.value = {
+    id: targetId,
+    title: item.title || '未命名日程',
+    series: Boolean(originId)
+  }
 }
 
 function cancelDelete() {
@@ -198,10 +203,14 @@ function undoRemove() {
 }
 
 function handleSave(schedule) {
-  schedules.value = updateSchedule(schedule.id, schedule)
+  // 每周重复的虚拟条目：写回原始日程，并剥离虚拟字段，避免污染 localStorage
+  const targetId = schedule._originId || schedule.id
+  const { _virtual, _originId, ...payload } = schedule
+
+  schedules.value = updateSchedule(targetId, payload)
   if (selectedDay.value) {
-    const updated = schedules.value.find(s => s.id === schedule.id)
-    if (updated) Object.assign(schedule, updated)
+    const updated = schedules.value.find(s => s.id === targetId)
+    if (updated) Object.assign(schedule, { ...updated, _virtual, _originId })
   }
 }
 
@@ -610,7 +619,7 @@ const viewTitle = computed(() => {
 
               <div class="edit-actions">
                 <button class="edit-done" type="button" @click="toggleEdit(s.id)">完成编辑</button>
-                <button class="delete-btn" type="button" @click="handleRemove(s.id)">删除此项</button>
+                <button class="delete-btn" type="button" @click="handleRemove(s.id, s._originId)">删除此项</button>
               </div>
             </template>
           </section>
@@ -624,7 +633,11 @@ const viewTitle = computed(() => {
 
     <!-- 自定义删除确认条 -->
     <div v-if="pendingDelete" class="confirm-bar" role="alertdialog">
-      <span class="confirm-text">确定删除「{{ pendingDelete.title }}」？</span>
+      <span class="confirm-text">
+        {{ pendingDelete.series
+          ? `删除整个「每周重复」系列「${pendingDelete.title}」？`
+          : `确定删除「${pendingDelete.title}」？` }}
+      </span>
       <div class="confirm-actions">
         <button class="confirm-cancel" type="button" @click="cancelDelete">取消</button>
         <button class="confirm-danger" type="button" @click="confirmDelete">删除</button>

@@ -20,10 +20,12 @@ import {
   setUserId,
   getUserId,
   clearUser,
-  scopedKey
+  scopedKey,
+  MIN_PASSWORD_LENGTH
 } from './utils/user'
 import { pullRemote, pushRemote } from './utils/cloudSync'
 import { loadSchedules, saveSchedules } from './modules/storage'
+import { getBeijingToday, dayNumberToString, normalizeDate } from './modules/parser'
 
 const route = useRoute()
 const nickname = ref(getNickname())
@@ -55,6 +57,162 @@ const syncLabel = computed(() => {
   if (syncState.value === 'offline') return '离线模式，数据已存本地'
   return '已同步'
 })
+
+// ------------------------------------------------------------------ 设置面板
+const showSettings = ref(false)
+const clearArmed = ref(false) // 清空数据的二次确认态
+
+function openSettings() {
+  showSettings.value = true
+  clearArmed.value = false
+}
+
+function closeSettings() {
+  showSettings.value = false
+  clearArmed.value = false
+}
+
+/** 导出当前用户的全部日程为 CSV */
+function exportCsv() {
+  const list = loadSchedules()
+  if (!list.length) {
+    showToast('还没有日程可导出', 'error')
+    return
+  }
+
+  const header = [
+    '标题', '时间', '地点', '单位', '学分',
+    '重要', '持续', '开始', '结束', '已完成', '重复', '颜色', '原文'
+  ]
+  const rows = list.map(s => [
+    s.title || '',
+    s.time || '',
+    s.location || '',
+    s.unit || '',
+    s.credit || '',
+    s.isImportant ? '是' : '否',
+    s.isDuration ? '是' : '否',
+    s.startDate || '',
+    s.endDate || '',
+    s.done ? '是' : '否',
+    s.repeat || '',
+    s.color || '',
+    s.source || ''
+  ])
+
+  const csv = [header, ...rows]
+    .map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
+    .join('\r\n')
+
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `通知随手记_日程_${getBeijingToday()}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+  showToast(`已导出 ${list.length} 条日程`, 'success')
+}
+
+/** 清空当前用户的本地数据（需点两次确认，云端不删除） */
+function clearAllData() {
+  if (!clearArmed.value) {
+    clearArmed.value = true
+    setTimeout(() => {
+      clearArmed.value = false
+    }, 4000)
+    return
+  }
+
+  const userId = loadUserId()
+  if (!userId) return
+
+  const prefix = `${userId}_`
+  try {
+    Object.keys(localStorage)
+      .filter(key => key.startsWith(prefix))
+      .forEach(key => localStorage.removeItem(key))
+  } catch {
+    // 忽略
+  }
+
+  showToast('已清空本地数据', 'success')
+  setTimeout(() => window.location.reload(), 900)
+}
+
+// ------------------------------------------------------------------ 日程提醒
+function checkReminders() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
+
+  const list = loadSchedules()
+  if (!list.length) return
+
+  const today = getBeijingToday()
+  const [y, m, d] = today.split('-').map(Number)
+  const todayNum = Math.floor(Date.UTC(y, m - 1, d) / 86400000)
+  const tomorrow = dayNumberToString(todayNum + 1)
+
+  const dateOf = (s) => s.startDate || normalizeDate(s.time) || ''
+  const todayItems = list.filter(s => !s.done && dateOf(s) === today)
+  const tomorrowItems = list.filter(s => !s.done && dateOf(s) === tomorrow)
+
+  if (!todayItems.length && !tomorrowItems.length) return
+
+  const lines = []
+  if (todayItems.length) {
+    lines.push(`今天 ${todayItems.length} 项：${todayItems.slice(0, 3).map(s => s.title || '未命名').join('、')}`)
+  }
+  if (tomorrowItems.length) {
+    lines.push(`明天 ${tomorrowItems.length} 项：${tomorrowItems.slice(0, 3).map(s => s.title || '未命名').join('、')}`)
+  }
+
+  try {
+    new Notification('📅 日程提醒', {
+      body: lines.join('\n'),
+      icon: '/pwa-192x192.png',
+      tag: 'daily-reminder'
+    })
+  } catch {
+    // Android Chrome 要求通过 Service Worker 弹通知，失败时静默
+  }
+}
+
+function setupNotifications() {
+  if (!('Notification' in window)) return
+
+  if (Notification.permission === 'granted') {
+    setTimeout(checkReminders, 4000)
+    return
+  }
+
+  if (Notification.permission === 'default') {
+    // 权限请求必须由用户手势触发，这里等第一次点击
+    const ask = () => {
+      window.removeEventListener('click', ask)
+      Notification.requestPermission()
+        .then((perm) => {
+          if (perm === 'granted') setTimeout(checkReminders, 2000)
+        })
+        .catch(() => {})
+    }
+    window.addEventListener('click', ask, { once: true })
+  }
+}
+
+// ------------------------------------------------------------------ iOS 安装引导
+const showIosInstall = ref(false)
+
+function setupIosInstall() {
+  const ua = navigator.userAgent
+  const isIos = /iPhone|iPad|iPod/i.test(ua)
+  const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|MicroMessenger|QQBrowser/i.test(ua)
+  const standalone = window.navigator.standalone === true
+  if (isIos && isSafari && !standalone) {
+    showIosInstall.value = true
+  }
+}
 
 // ------------------------------------------------------------------ PWA 安装
 const showInstallHint = ref(false)
@@ -262,6 +420,10 @@ async function handleLogin() {
     showToast('请输入密码', 'error')
     return
   }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    showToast(`密码至少 ${MIN_PASSWORD_LENGTH} 位`, 'error')
+    return
+  }
   if (loggingIn.value) return
 
   loggingIn.value = true
@@ -282,6 +444,9 @@ async function handleLogin() {
     await pullAndApply()
     // 该身份若有离线遗留的待推送数据，登录后补推
     if (hasPending()) schedulePush()
+
+    setupIosInstall()
+    setupNotifications()
   } catch (err) {
     showToast(`登录失败：${err?.message || err}`, 'error')
   } finally {
@@ -323,6 +488,9 @@ onMounted(async () => {
       await pullIfNeeded()
       // 上次离线遗留的待推送数据，启动时补推
       if (hasPending()) schedulePush()
+
+      setupIosInstall()
+      setupNotifications()
     }
   }
 
@@ -364,7 +532,7 @@ onBeforeUnmount(() => {
         placeholder="设置一个简单密码"
         @keyup.enter="handleLogin"
       />
-      <p class="login-hint">请牢记此密码，换设备登录需输入相同密码才能同步数据。</p>
+      <p class="login-hint">密码至少 6 位；请牢记，换设备登录需输入相同密码才能同步数据。</p>
       <p class="login-warn">⚠️ 忘记密码将无法找回云端数据（本地数据仍保留）</p>
 
       <button class="login-btn" :disabled="loggingIn" @click="handleLogin">
@@ -380,7 +548,14 @@ onBeforeUnmount(() => {
       <span class="sync-state" :class="syncState" :title="syncLabel">{{ syncIcon }}</span>
       <span class="user-name">👤 {{ nickname }}</span>
       <button class="user-copy" title="复制我的用户 ID（换设备登录时用来核对）" @click="copyUserId">📋</button>
+      <button class="user-copy" title="设置" @click="openSettings">⚙️</button>
       <button class="user-switch" @click="handleSwitchUser">切换</button>
+    </div>
+
+    <!-- iOS 安装引导（Safari 不支持 beforeinstallprompt） -->
+    <div v-if="showIosInstall" class="install-hint">
+      <span class="install-text">📲 点击浏览器底部的分享按钮，选择「添加到主屏幕」</span>
+      <button type="button" class="install-close" aria-label="关闭" @click="showIosInstall = false">✕</button>
     </div>
 
     <!-- PWA 安装提示（仅支持 beforeinstallprompt 的浏览器显示） -->
@@ -388,6 +563,46 @@ onBeforeUnmount(() => {
       <span class="install-text">📲 把「通知随手记」添加到主屏幕，随时查日程</span>
       <button type="button" class="install-add" @click="installPwa">添加</button>
       <button type="button" class="install-close" aria-label="关闭" @click="showInstallHint = false">✕</button>
+    </div>
+
+    <!-- 设置面板 -->
+    <div v-if="showSettings" class="settings-mask" @click.self="closeSettings">
+      <div class="settings-card">
+        <header class="settings-head">
+          <h2>设置</h2>
+          <button class="settings-close" aria-label="关闭" @click="closeSettings">✕</button>
+        </header>
+
+        <div class="settings-row">
+          <div class="settings-info">
+            <strong>我的用户 ID</strong>
+            <p>{{ loadUserId() }}</p>
+          </div>
+          <button class="settings-btn" @click="copyUserId">复制</button>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-info">
+            <strong>导出全部日程</strong>
+            <p>下载为 CSV，可用 Excel 打开</p>
+          </div>
+          <button class="settings-btn" @click="exportCsv">导出</button>
+        </div>
+
+        <div class="settings-row danger">
+          <div class="settings-info">
+            <strong>清空所有数据</strong>
+            <p>只清空本地，云端不删除；需点两次确认</p>
+          </div>
+          <button class="settings-btn danger" @click="clearAllData">
+            {{ clearArmed ? '再点一次' : '清空' }}
+          </button>
+        </div>
+
+        <footer class="settings-foot">
+          <button class="settings-btn" @click="closeSettings">关闭</button>
+        </footer>
+      </div>
     </div>
 
     <RouterView />
@@ -562,5 +777,50 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+/* 设置面板 */
+.settings-mask {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(17, 24, 39, 0.45);
+  backdrop-filter: blur(2px);
+}
+.settings-card {
+  width: min(460px, 100%); max-height: 86vh; overflow-y: auto;
+  padding: 20px 22px; background: #fff; border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+}
+.settings-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.settings-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.settings-close {
+  width: 28px; height: 28px; padding: 0; font-size: 12px;
+  color: #8f959e; background: #f4f5f7; border: none;
+  border-radius: 50%; cursor: pointer;
+}
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 14px; padding: 14px 0; border-top: 1px solid #f0f2f5;
+}
+.settings-info { min-width: 0; }
+.settings-info strong { display: block; font-size: 13.5px; color: #1f2328; }
+.settings-info p {
+  margin: 4px 0 0; font-size: 11.5px; line-height: 1.5;
+  color: #8f959e; word-break: break-all;
+}
+.settings-btn {
+  flex-shrink: 0; padding: 7px 14px; font-size: 12.5px;
+  color: #1677ff; background: #f2f7ff; border: 1px solid #d6e6ff;
+  border-radius: 8px; cursor: pointer; font-family: inherit;
+}
+.settings-btn:hover { background: #e8f2ff; }
+.settings-btn.danger { color: #dc2626; background: #fff5f4; border-color: #ffd6d2; }
+.settings-btn.danger:hover { background: #ffeceb; }
+.settings-foot {
+  display: flex; justify-content: flex-end;
+  padding-top: 14px; border-top: 1px solid #f0f2f5;
 }
 </style>

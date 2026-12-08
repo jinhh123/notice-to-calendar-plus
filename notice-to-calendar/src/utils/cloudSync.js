@@ -118,28 +118,4 @@ export async function pushRemote(userId, data) {
   }
 }
 
-/**
- * 生成一个「2 秒防抖」的推送函数（任务 4 接入时使用，本轮可先不调用）。
- * 连续多次调用时，只在最后一次调用 2 秒后真正发出请求。
- *
- * @param {string} userId
- * @param {number} delay 默认 2000ms
- * @returns {(data: any) => void}
- */
-export function createDebouncedPush(userId, delay = 2000) {
-  let timer = null
-  let latest
 
-  return function schedule(data) {
-    latest = data
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = null
-      pushRemote(userId, latest).then((serverUpdatedAt) => {
-        if (!serverUpdatedAt) {
-          console.warn('[cloudSync] 离线模式：数据已存本地，下次联网后台补推')
-        }
-      })
-    }, delay)
-  }
-}

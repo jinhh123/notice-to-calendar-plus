@@ -1,7 +1,8 @@
 // 用户身份：昵称（界面展示）+ userId（云端 KV key）
 //
-// userId = 拼音昵称 + '_' + SHA-256(昵称_密码) 前 8 位 hex
-//   例：昵称「User1」+ 密码「123456」 → user1_7a3b2c1d
+// userId = 拼音昵称 + '_' + SHA-256(昵称_密码) 前 12 位 hex
+//   例：昵称「User1」+ 密码「123456」 → user1_7a3b2c1d5e6f
+//   （12 位 = 48 bit 熵，比 8 位更难被枚举；密码至少 6 位）
 //
 // 特性：
 //   1. 纯前端计算，密码绝不发往云端（fetch 只带 userId 和日程数据）；
@@ -10,7 +11,7 @@
 //
 // localStorage：
 //   current_user_nickname = 'User1'          ← 界面展示
-//   current_user_id       = 'user1_7a3b2c1d' ← 云端 key
+//   current_user_id       = 'user1_7a3b2c1d5e6f' ← 云端 key
 //   user_${nickname}_${key}                  ← 业务数据按昵称隔离
 
 export const NICKNAME_KEY = 'current_user_nickname'
@@ -129,8 +130,11 @@ async function hashToHex(text) {
   return hash.toString(16).padStart(8, '0')
 }
 
+/** 密码最短长度（低于此长度直接拒绝，避免 1-2 位密码被穷举） */
+export const MIN_PASSWORD_LENGTH = 6
+
 /**
- * 计算确定性 userId：user1_7a3b2c1d
+ * 计算确定性 userId：user1_7a3b2c1d5e6f
  * 同一昵称 + 同一密码 → 任何设备都是同一个 id，可跨设备同步。
  *
  * @param {string} nickname
@@ -140,11 +144,11 @@ async function hashToHex(text) {
 export async function getUserId(nickname, password) {
   const name = String(nickname || '').trim()
   const pwd = String(password || '')
-  if (!name || !pwd) return ''
+  if (!name || pwd.length < MIN_PASSWORD_LENGTH) return ''
 
   const slug = await slugifyNickname(name)
   const digest = await hashToHex(`${name}_${pwd}`)
-  return `${slug}_${digest.slice(0, 8)}`
+  return `${slug}_${digest.slice(0, 12)}`
 }
 
 /** 切换/退出用户：清当前身份，业务数据按昵称保留，可随时切回 */
