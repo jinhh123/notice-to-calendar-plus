@@ -1,11 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
+// 首页同步导入：避免「旧 index.html 缓存 + 旧 HomeView chunk 已删除」导致的白屏。
+// 首页几乎必然要加载，懒加载收益很小，chunk 404 的风险却很大。
+import HomeView from '../views/HomeView.vue'
 
 const routes = [
   {
     path: '/',
     name: 'Home',
-    // 主页面懒加载：首屏只加载路由表，点进来才下载页面代码
-    component: () => import('../views/HomeView.vue')
+    component: HomeView
   },
   {
     path: '/console',
