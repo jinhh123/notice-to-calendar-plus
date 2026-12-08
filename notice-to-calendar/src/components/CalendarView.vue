@@ -17,6 +17,10 @@ const weekDays = ['一', '二', '三', '四', '五', '六', '日']
 const MAX_BARS = 2 // 顶部多日横条最多显示几条
 const MAX_SINGLES = 3 // 单日文字列表最多显示几条
 
+// 月视图 / 周视图（周视图 = 7 列日程卡片，不做时间轴）
+const viewMode = ref('month')
+const weekOffset = ref(0)
+
 const monthLabel = computed(() => `${currentYear.value}年${currentMonth.value + 1}月`)
 
 function prevMonth() {
@@ -41,10 +45,19 @@ function goToday() {
   const today = getBeijingToday()
   currentYear.value = Number(today.slice(0, 4))
   currentMonth.value = Number(today.slice(5, 7)) - 1
+  weekOffset.value = 0
 }
 
-// 固定 42 格：上月补尾 + 本月 + 下月补头
-const days = computed(() => {
+function prevWeek() {
+  weekOffset.value -= 1
+}
+
+function nextWeek() {
+  weekOffset.value += 1
+}
+
+// 日程索引：单日按 dateStr 分组，持续日程单独存（月/周视图共用）
+const scheduleIndex = computed(() => {
   const singleMap = new Map()
   const durationList = []
 
@@ -58,6 +71,12 @@ const days = computed(() => {
     if (!singleMap.has(key)) singleMap.set(key, [])
     singleMap.get(key).push(s)
   }
+  return { singleMap, durationList }
+})
+
+// 固定 42 格：上月补尾 + 本月 + 下月补头
+const days = computed(() => {
+  const { singleMap, durationList } = scheduleIndex.value
 
   // 本月 1 号的天序号（北京时间）：与甘特图 TimelineView 一致，废弃本地 new Date 生成格子
   const monthStartNum = Math.floor(Date.UTC(currentYear.value, currentMonth.value, 1) / 86400000)
@@ -96,6 +115,52 @@ const days = computed(() => {
 const monthCount = computed(() => {
   const ids = new Set()
   days.value.filter(d => d.inMonth).forEach(d => d.all.forEach(s => ids.add(s.id)))
+  return ids.size
+})
+
+// ------------------------------------------------------------------ 周视图
+/** 北京时间「今天」的天序号 */
+function todayNumber() {
+  const today = getBeijingToday()
+  const [y, m, d] = today.split('-').map(Number)
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000)
+}
+
+// 本周 7 天（周一为起点）：独立计算，不做月→周转换，避免边界 bug
+const weekList = computed(() => {
+  const { singleMap, durationList } = scheduleIndex.value
+  const todayNum = todayNumber()
+  const weekday = weekdayOfDayNumber(todayNum) // 1-7
+  const monday = todayNum - (weekday - 1) + weekOffset.value * 7
+  const todayStrNow = getBeijingToday()
+
+  const list = []
+  for (let i = 0; i < 7; i++) {
+    const dayNum = monday + i
+    const dateStr = dayNumberToString(dayNum)
+    const singles = singleMap.get(dateStr) || []
+    const durations = durationList.filter(s => dateStr >= s.startDate && dateStr <= s.endDate)
+    list.push({
+      dateStr,
+      day: Number(dateStr.slice(8, 10)),
+      month: Number(dateStr.slice(5, 7)),
+      isToday: dateStr === todayStrNow,
+      all: [...durations, ...singles]
+    })
+  }
+  return list
+})
+
+const weekLabel = computed(() => {
+  const first = weekList.value[0]
+  const last = weekList.value[6]
+  if (!first || !last) return ''
+  return `${first.month}月${first.day}日 - ${last.month}月${last.day}日`
+})
+
+const weekCount = computed(() => {
+  const ids = new Set()
+  weekList.value.forEach(d => d.all.forEach(s => ids.add(s.id)))
   return ids.size
 })
 
@@ -147,18 +212,24 @@ function stopResize() {
 <template>
   <div ref="containerRef" class="calendar-container">
     <header class="header">
-      <button class="today-btn" @click="goToday">今天</button>
-
-      <div class="nav">
-        <button class="nav-btn" aria-label="上一月" @click="prevMonth">‹</button>
-        <span class="title">{{ monthLabel }}</span>
-        <button class="nav-btn" aria-label="下一月" @click="nextMonth">›</button>
+      <div class="header-left">
+        <button class="today-btn" @click="goToday">今天</button>
+        <div class="view-toggle">
+          <button :class="{ active: viewMode === 'month' }" @click="viewMode = 'month'">月</button>
+          <button :class="{ active: viewMode === 'week' }" @click="viewMode = 'week'">周</button>
+        </div>
       </div>
 
-      <span class="count">{{ monthCount }} 项日程</span>
+      <div class="nav">
+        <button class="nav-btn" aria-label="上一个" @click="viewMode === 'week' ? prevWeek() : prevMonth()">‹</button>
+        <span class="title">{{ viewMode === 'week' ? weekLabel : monthLabel }}</span>
+        <button class="nav-btn" aria-label="下一个" @click="viewMode === 'week' ? nextWeek() : nextMonth()">›</button>
+      </div>
+
+      <span class="count">{{ viewMode === 'week' ? weekCount : monthCount }} 项日程</span>
     </header>
 
-    <div class="calendar-scroll-wrapper">
+    <div v-if="viewMode === 'month'" class="calendar-scroll-wrapper">
       <div class="calendar-grid">
         <div class="weekday-cell" v-for="w in weekDays" :key="w">{{ w }}</div>
 
@@ -216,6 +287,35 @@ function stopResize() {
       </div>
     </div>
 
+    <!-- 周视图：7 列日程卡片（不做时间轴） -->
+    <div v-else class="week-scroll">
+      <div class="week-grid">
+        <div
+          v-for="(d, i) in weekList"
+          :key="'h-' + d.dateStr"
+          class="week-head"
+          :class="{ today: d.isToday }"
+        >
+          <span class="week-head-name">周{{ weekDays[i] }}</span>
+          <b class="week-head-day">{{ d.day }}</b>
+        </div>
+
+        <div v-for="d in weekList" :key="'c-' + d.dateStr" class="week-col">
+          <div
+            v-for="s in d.all"
+            :key="s.id"
+            class="week-card"
+            :style="{ '--accent': s.color || '#1677ff' }"
+            @click="handleDayClick(d)"
+          >
+            <span class="week-card-title">{{ s.title || '未命名日程' }}</span>
+            <span v-if="s.time" class="week-card-time">{{ s.time }}</span>
+          </div>
+          <button v-if="!d.all.length" class="week-empty" type="button" @click="handleDayClick(d)">＋</button>
+        </div>
+      </div>
+    </div>
+
     <div class="resize-handle" @mousedown="startResize"></div>
   </div>
 </template>
@@ -244,6 +344,18 @@ function stopResize() {
 }
 .today-btn:hover { background: #f4f4f5; color: #1f2328; }
 
+.header-left { display: flex; align-items: center; gap: 8px; justify-self: start; }
+.view-toggle { display: flex; gap: 2px; padding: 2px; background: #f4f6fa; border-radius: 8px; }
+.view-toggle button {
+  padding: 4px 10px; font-size: 12px; color: #6b7684;
+  background: transparent; border: none; border-radius: 6px;
+  cursor: pointer; font-family: inherit;
+}
+.view-toggle button.active {
+  color: #1677ff; background: #fff; font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 35, 70, 0.08);
+}
+
 .nav { display: flex; align-items: center; gap: 4px; }
 
 .nav-btn {
@@ -260,6 +372,53 @@ function stopResize() {
 }
 
 .count { justify-self: end; font-size: 12px; color: #a1a8b3; }
+
+/* ---------- 周视图（7 列日程卡片，不做时间轴） ---------- */
+.week-scroll { flex: 1; min-height: 0; overflow: auto; }
+.week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  min-width: 700px;
+  min-height: 100%;
+}
+.week-head {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 0; font-size: 11px; color: #8f959e;
+}
+.week-head.today { color: #1677ff; }
+.week-head-day { font-size: 18px; font-weight: 700; color: #1f2328; }
+.week-head.today .week-head-day { color: #1677ff; }
+.week-col {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; background: #fbfcfd;
+  border: 1px solid #f0f2f5; border-radius: 10px;
+  min-height: 120px;
+}
+.week-card {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px; background: #fff;
+  border-left: 3px solid var(--accent, #1677ff);
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(15, 35, 70, 0.05);
+  cursor: pointer;
+  transition: box-shadow 0.16s ease;
+}
+.week-card:hover { box-shadow: 0 4px 12px rgba(15, 35, 70, 0.08); }
+.week-card-title { font-size: 12px; font-weight: 600; color: #1f2328; word-break: break-word; }
+.week-card-time { font-size: 10px; color: #8f959e; }
+.week-empty {
+  padding: 10px; font-size: 14px; color: #c4cad2;
+  background: transparent; border: 1px dashed #e2e7ee; border-radius: 8px;
+  cursor: pointer; font-family: inherit;
+}
+.week-empty:hover { color: #1677ff; border-color: #b3d4ff; }
+
+@media (max-width: 768px) {
+  .week-grid { min-width: 760px; }
+  .week-head-day { font-size: 16px; }
+}
 
 /* ---------- Grid ---------- */
 .calendar-scroll-wrapper { flex: 1; width: 100%; min-width: 0; overflow: auto; position: relative; }

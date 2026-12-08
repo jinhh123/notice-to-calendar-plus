@@ -42,9 +42,30 @@ const COURSE_PARSE_PROMPT = `你是课表解析器。用户会粘贴来自微信
 1. weekday：1=周一 … 7=周日。"周一/星期一/Mon"都映射为 1；
 2. sections：1-13 的整数数组。"1-2节"→[1,2]，"第3、4节"→[3,4]，"3-4"→[3,4]；
 3. 如果原文只有时间，按下面作息表映射为节次：${SECTION_TIMES.map((t, i) => `${i + 1}:${t}`).join('  ')}；
-4. location 缺失填空字符串；忽略教师、学分、备注、表头；
+4. location 缺失填空字符串；课程名里不要带教师、学分、周次；
 5. 同一门课一周上多次，拆成多条；
-6. 无法确定星期或节次的条目直接丢弃。`
+6. 无法确定星期或节次的条目直接丢弃。
+
+示例 1：
+输入：
+周一 1-2节 高等数学 C-5-409
+周一 3-4节 大学英语 C-5-548
+周三 5-6节 线性代数 教学楼A101
+输出：
+[{"name":"高等数学","location":"C-5-409","weekday":1,"sections":[1,2]},{"name":"大学英语","location":"C-5-548","weekday":1,"sections":[3,4]},{"name":"线性代数","location":"教学楼A101","weekday":3,"sections":[5,6]}]
+
+示例 2（时间段格式）：
+输入：
+星期二 08:00-09:40 高数 张老师 A101
+星期四 10:00-11:40 大学英语 李老师 B202
+输出：
+[{"name":"高数","location":"A101","weekday":2,"sections":[1,2]},{"name":"大学英语","location":"B202","weekday":4,"sections":[3,4]}]
+
+示例 3（教师/学分噪声要忽略）：
+输入：
+星期一 第3-4节 线性代数 教师：王五 学分：3 教学楼B203
+输出：
+[{"name":"线性代数","location":"教学楼B203","weekday":1,"sections":[3,4]}]`
 
 // 导入框占位文本（放这里，避免模板里嵌套引号导致解析失败）
 const IMPORT_PLACEHOLDER_SMART = `例如：
@@ -71,6 +92,7 @@ const importMode = ref('smart') // 'smart' 智能解析 | 'json' JSON 直贴
 const parsing = ref(false)
 const previewCourses = ref([]) // 可编辑的预览行
 const showPreview = ref(false)
+const editingCourse = ref(null) // 点击课表色块后的编辑态 { index, name, location, weekday, sectionsText }
 
 // ------------------------------------------------------------------ 周切换（占位）
 function mondayOf(offsetWeeks = 0) {
@@ -228,8 +250,76 @@ function toEditable(course) {
     name: course.name || '',
     location: course.location || '',
     weekday: Number(course.weekday) || 1,
-    sectionsText: start === end ? String(start) : `${start}-${end}`
+    sectionsText: start === end ? String(start) : `${start}-${end}`,
+    warning: course.warning || '',
+    severity: course.severity || ''
   }
+}
+
+// 课程名里的噪声片段（教师/学分/周次等），解析后统一剥离
+const COURSE_NOISE_RE = /(教师|老师|授课|任课|学分|周次|学时|考试|备注|班级)[:：]?\s*[^\s，,；;、]*/g
+
+/**
+ * 二次清洗：去噪、连堂补齐、冲突检测，并给每行标出「需复核」的等级
+ * - warn  (黄)：缺地点、连堂被自动补齐
+ * - error (红)：缺课程名、同一天节次冲突
+ */
+function sanitizeCourses(list) {
+  const cleaned = list.map((course) => {
+    let name = String(course.name || '').replace(COURSE_NOISE_RE, '').replace(/\s+/g, ' ').trim()
+    // 去掉「（1-16周）」这类尾巴
+    name = name.replace(/[（(]\s*\d+\s*[-~至]\s*\d+\s*周\s*[)）]/g, '').trim()
+
+    let sections = Array.isArray(course.sections) ? [...course.sections] : []
+    let warning = ''
+    let severity = ''
+
+    // 连堂补齐：恰好两个端点且跨度 > 1，视为「1-3节」被拆成了 [1,3]
+    if (sections.length === 2 && sections[1] - sections[0] > 1) {
+      const start = sections[0]
+      const end = sections[1]
+      sections = []
+      for (let i = start; i <= end; i++) sections.push(i)
+      warning = `已自动补齐为 ${start}-${end} 节`
+      severity = 'warn'
+    }
+
+    const location = String(course.location || '').trim()
+    if (!location) {
+      warning = warning || '缺少地点'
+      severity = severity || 'warn'
+    }
+
+    if (!name) {
+      warning = '缺少课程名'
+      severity = 'error'
+    }
+
+    return {
+      name,
+      location,
+      weekday: Number(course.weekday),
+      sections,
+      warning,
+      severity
+    }
+  })
+
+  // 同一天节次冲突（两门课都标红）
+  for (let i = 0; i < cleaned.length; i++) {
+    for (let j = i + 1; j < cleaned.length; j++) {
+      const a = cleaned[i]
+      const b = cleaned[j]
+      if (a.weekday !== b.weekday) continue
+      if (!a.sections.some(s => b.sections.includes(s))) continue
+      a.severity = 'error'
+      b.severity = 'error'
+      a.warning = a.warning || '与另一门课节次冲突'
+      b.warning = b.warning || '与另一门课节次冲突'
+    }
+  }
+
+  return cleaned
 }
 
 /** 从 AI 返回内容里抠出 JSON 数组（防止 ```json 包裹） */
@@ -354,7 +444,7 @@ async function handleSmartParse() {
         '未能识别出课程。可切换到「JSON 直贴」手动填写，或检查文本里是否包含「周一/第1-2节」这类信息。'
       return
     }
-    previewCourses.value = list.map(toEditable)
+    previewCourses.value = sanitizeCourses(list).map(toEditable)
     showPreview.value = true
   } finally {
     parsing.value = false
@@ -366,7 +456,7 @@ function handleJsonPreview() {
   importError.value = ''
   try {
     const parsed = parseCourses(importText.value)
-    previewCourses.value = parsed.map(toEditable)
+    previewCourses.value = sanitizeCourses(parsed).map(toEditable)
     showPreview.value = true
   } catch (err) {
     importError.value = err?.message || String(err)
@@ -394,6 +484,62 @@ function confirmPreview() {
   importOpen.value = false
   resetImport()
   showToast(`已导入 ${list.length} 门课程`, 'success')
+}
+
+// ------------------------------------------------------------------ 色块点击编辑
+function openCourseEditor(course, index) {
+  const sections = Array.isArray(course.sections) ? course.sections : []
+  const start = sections.length ? Math.min(...sections) : 1
+  const end = sections.length ? Math.max(...sections) : start
+  editingCourse.value = {
+    index,
+    name: course.name || '',
+    location: course.location || '',
+    weekday: Number(course.weekday) || 1,
+    sectionsText: start === end ? String(start) : `${start}-${end}`
+  }
+}
+
+function closeCourseEditor() {
+  editingCourse.value = null
+}
+
+function saveCourseEdit() {
+  const edit = editingCourse.value
+  if (!edit) return
+
+  const name = String(edit.name || '').trim()
+  const sections = parseSections(edit.sectionsText)
+  if (!name) {
+    showToast('课程名不能为空', 'error')
+    return
+  }
+  if (!sections.length) {
+    showToast('节次不能为空，例如 1-2', 'error')
+    return
+  }
+
+  const list = courses.value.slice()
+  list[edit.index] = {
+    name,
+    location: String(edit.location || '').trim(),
+    weekday: Number(edit.weekday),
+    sections
+  }
+  courses.value = list
+  saveCourses(list)
+  editingCourse.value = null
+  showToast('已保存', 'success')
+}
+
+function deleteCourse() {
+  const edit = editingCourse.value
+  if (!edit) return
+  const list = courses.value.filter((_, i) => i !== edit.index)
+  courses.value = list
+  saveCourses(list)
+  editingCourse.value = null
+  showToast('已删除课程', 'success')
 }
 
 onMounted(() => {
@@ -455,7 +601,11 @@ onMounted(() => {
           :key="course.name + course.weekday + index"
           class="course"
           :style="courseStyle(course)"
-          :title="`${course.name}${course.location ? ' · ' + course.location : ''}`"
+          :title="`${course.name}${course.location ? ' · ' + course.location : ''}（点击编辑）`"
+          role="button"
+          tabindex="0"
+          @click="openCourseEditor(course, index)"
+          @keyup.enter="openCourseEditor(course, index)"
         >
           <div class="course-name">{{ course.name }}</div>
           <div v-if="course.location" class="course-loc">{{ course.location }}</div>
@@ -541,8 +691,15 @@ onMounted(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, index) in previewCourses" :key="index">
-                  <td><input v-model="row.name" class="cell-input" placeholder="课程名" /></td>
+                <tr
+                  v-for="(row, index) in previewCourses"
+                  :key="index"
+                  :class="{ 'row-warn': row.severity === 'warn', 'row-error': row.severity === 'error' }"
+                >
+                  <td>
+                    <input v-model="row.name" class="cell-input" placeholder="课程名" />
+                    <span v-if="row.warning" class="row-tip" :class="row.severity">{{ row.warning }}</span>
+                  </td>
                   <td>
                     <select v-model.number="row.weekday" class="cell-input">
                       <option v-for="(day, i) in WEEKDAYS" :key="day" :value="i + 1">{{ day }}</option>
@@ -578,6 +735,45 @@ onMounted(() => {
             </button>
           </footer>
         </template>
+      </div>
+    </div>
+
+    <!-- 课程编辑弹窗（点击课表色块打开） -->
+    <div v-if="editingCourse" class="modal-mask" @click.self="closeCourseEditor">
+      <div class="modal editor">
+        <header class="modal-head">
+          <h2>编辑课程</h2>
+          <button class="modal-close" aria-label="关闭" @click="closeCourseEditor">✕</button>
+        </header>
+
+        <label class="edit-field">
+          <span>课程名</span>
+          <input v-model="editingCourse.name" class="cell-input" placeholder="如 高等数学" />
+        </label>
+        <label class="edit-field">
+          <span>地点</span>
+          <input v-model="editingCourse.location" class="cell-input" placeholder="如 C-5-409" />
+        </label>
+        <div class="edit-row">
+          <label class="edit-field">
+            <span>星期</span>
+            <select v-model.number="editingCourse.weekday" class="cell-input">
+              <option v-for="(day, i) in WEEKDAYS" :key="day" :value="i + 1">{{ day }}</option>
+            </select>
+          </label>
+          <label class="edit-field">
+            <span>节次</span>
+            <input v-model="editingCourse.sectionsText" class="cell-input" placeholder="如 1-2" />
+          </label>
+        </div>
+
+        <footer class="modal-foot editor-foot">
+          <button class="cancel-btn danger-text" type="button" @click="deleteCourse">删除课程</button>
+          <div class="editor-actions">
+            <button class="cancel-btn" type="button" @click="closeCourseEditor">取消</button>
+            <button class="confirm-btn" type="button" @click="saveCourseEdit">保存</button>
+          </div>
+        </footer>
       </div>
     </div>
   </div>
@@ -691,7 +887,7 @@ onMounted(() => {
 /* 空白格子 */
 .slot { background: #fff; }
 
-/* 课程块 */
+/* 课程块（点击可编辑） */
 .course {
   z-index: 2;
   margin: 3px;
@@ -704,7 +900,10 @@ onMounted(() => {
   flex-direction: column;
   gap: 2px;
   box-sizing: border-box;
+  cursor: pointer;
+  transition: box-shadow 0.16s ease;
 }
+.course:hover { box-shadow: 0 4px 12px rgba(15, 35, 70, 0.12); }
 .course-name {
   font-size: 12px;
   font-weight: 700;
@@ -803,6 +1002,13 @@ select.cell-input { cursor: pointer; }
 .row-del:hover { color: #fff; background: #dc2626; }
 .preview-empty { margin: 0; padding: 20px; text-align: center; font-size: 12px; color: #9aa4af; }
 
+/* 需复核的行：黄=提醒，红=错误/冲突 */
+.preview-table tr.row-warn { background: #fffbe6; }
+.preview-table tr.row-error { background: #fff1f0; }
+.row-tip { display: block; margin-top: 3px; font-size: 10px; line-height: 1.4; }
+.row-tip.warn { color: #d97706; }
+.row-tip.error { color: #dc2626; }
+
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .cancel-btn {
   padding: 8px 16px; font-size: 13px; color: #57606a; background: #f5f7fa;
@@ -813,6 +1019,16 @@ select.cell-input { cursor: pointer; }
   border: none; border-radius: 9px; cursor: pointer; font-family: inherit;
 }
 .confirm-btn:hover { background: #0f5fd6; }
+
+/* 课程编辑弹窗 */
+.editor { width: min(420px, 100%); }
+.edit-field { display: flex; flex-direction: column; gap: 5px; margin: 12px 0; font-size: 12px; color: #6b7684; }
+.edit-field .cell-input { width: 100%; }
+.edit-row { display: flex; gap: 10px; }
+.edit-row .edit-field { flex: 1; }
+.editor-foot { justify-content: space-between; align-items: center; }
+.editor-actions { display: flex; gap: 8px; }
+.danger-text { color: #dc2626; background: #fff5f4; border-color: #ffd6d2; }
 
 @media (max-width: 768px) {
   .timetable-grid { min-width: 700px; grid-auto-rows: 52px; grid-template-columns: 56px repeat(7, minmax(0, 1fr)); }
