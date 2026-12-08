@@ -32,6 +32,30 @@ const SECTION_TIMES = [
   '22:40-23:25'
 ]
 
+// AI 课表解析 Prompt（把 SECTION_TIMES 一起喂给模型，保证时间→节次映射一致）
+const COURSE_PARSE_PROMPT = `你是课表解析器。用户会粘贴来自微信小程序、教务系统或 OCR 的课表文本，请提取所有课程。
+
+只返回 JSON 数组，不要 markdown 代码块，不要解释：
+[{"name":"高等数学","location":"C-5-409","weekday":1,"sections":[1,2]}]
+
+规则：
+1. weekday：1=周一 … 7=周日。"周一/星期一/Mon"都映射为 1；
+2. sections：1-13 的整数数组。"1-2节"→[1,2]，"第3、4节"→[3,4]，"3-4"→[3,4]；
+3. 如果原文只有时间，按下面作息表映射为节次：${SECTION_TIMES.map((t, i) => `${i + 1}:${t}`).join('  ')}；
+4. location 缺失填空字符串；忽略教师、学分、备注、表头；
+5. 同一门课一周上多次，拆成多条；
+6. 无法确定星期或节次的条目直接丢弃。`
+
+// 导入框占位文本（放这里，避免模板里嵌套引号导致解析失败）
+const IMPORT_PLACEHOLDER_SMART = `例如：
+周一 1-2节 高等数学 C-5-409
+周一 3-4节 大学英语 C-5-548
+周三 5-6节 线性代数 教学楼A101`
+
+const IMPORT_PLACEHOLDER_JSON = `[
+  {"name":"高等数学","location":"C-5-409","weekday":1,"sections":[1,2]}
+]`
+
 // 首次进入的硬编码假数据
 const DEFAULT_COURSES = [
   { name: '高等数学', location: 'C-5-409', weekday: 1, sections: [1, 2] },
@@ -43,6 +67,10 @@ const weekOffset = ref(0)
 const importOpen = ref(false)
 const importText = ref('')
 const importError = ref('')
+const importMode = ref('smart') // 'smart' 智能解析 | 'json' JSON 直贴
+const parsing = ref(false)
+const previewCourses = ref([]) // 可编辑的预览行
+const showPreview = ref(false)
 
 // ------------------------------------------------------------------ 周切换（占位）
 function mondayOf(offsetWeeks = 0) {
@@ -115,12 +143,20 @@ function courseStyle(course) {
 // ------------------------------------------------------------------ 导入
 function openImport() {
   importOpen.value = true
+  resetImport()
+}
+
+function resetImport() {
+  importMode.value = 'smart'
   importText.value = ''
   importError.value = ''
+  previewCourses.value = []
+  showPreview.value = false
 }
 
 function closeImport() {
   importOpen.value = false
+  resetImport()
 }
 
 function parseCourses(raw) {
@@ -161,17 +197,203 @@ function parseCourses(raw) {
   })
 }
 
-function confirmImport() {
+/** 周几字符 → 1-7 */
+function weekdayFromChar(ch) {
+  const map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 }
+  if (map[ch]) return map[ch]
+  const n = Number(ch)
+  return Number.isInteger(n) && n >= 1 && n <= 7 ? n : 0
+}
+
+/** "1-2" / "第1-2节" / "1,2" → [1,2] */
+function parseSections(text) {
+  const nums = String(text || '')
+    .split(/[-~—至、,，\s]+/)
+    .map(Number)
+    .filter(n => Number.isInteger(n) && n >= 1 && n <= 13)
+  if (!nums.length) return []
+  const start = Math.min(...nums)
+  const end = Math.max(...nums)
+  const list = []
+  for (let i = start; i <= end; i++) list.push(i)
+  return list
+}
+
+/** 内部结构 → 可编辑行（节次用文本，方便用户直接改） */
+function toEditable(course) {
+  const sections = Array.isArray(course.sections) ? course.sections : []
+  const start = sections.length ? Math.min(...sections) : 1
+  const end = sections.length ? Math.max(...sections) : start
+  return {
+    name: course.name || '',
+    location: course.location || '',
+    weekday: Number(course.weekday) || 1,
+    sectionsText: start === end ? String(start) : `${start}-${end}`
+  }
+}
+
+/** 从 AI 返回内容里抠出 JSON 数组（防止 ```json 包裹） */
+function extractJson(content) {
+  const text = String(content || '').trim()
+  const match = text.match(/\[[\s\S]*\]/)
+  return match ? match[0] : text
+}
+
+/** 校验并收敛 AI 输出 */
+function normalizeAiCourses(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null
+      const name = String(item.name || '').trim()
+      const weekday = Number(item.weekday)
+      const sections = Array.isArray(item.sections)
+        ? item.sections.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 13)
+        : []
+      if (!name || !Number.isInteger(weekday) || weekday < 1 || weekday > 7 || !sections.length) {
+        return null
+      }
+      return {
+        name,
+        location: String(item.location || '').trim(),
+        weekday,
+        sections: [...new Set(sections)].sort((a, b) => a - b)
+      }
+    })
+    .filter(Boolean)
+}
+
+/** 调 AI 解析（超时 15s） */
+async function parseWithAi(text) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const response = await fetch('/api/deepseek', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: COURSE_PARSE_PROMPT },
+          { role: 'user', content: text.slice(0, 6000) }
+        ],
+        temperature: 0
+      }),
+      signal: controller.signal
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const data = await response.json()
+    const content = data?.choices?.[0]?.message?.content || ''
+    return normalizeAiCourses(JSON.parse(extractJson(content)))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 本地正则兜底：识别「周一 第1-2节 课程名 地点」这类行 */
+function localParse(text) {
+  const lines = String(text || '')
+    .split(/\r?\n+/)
+    .map(line => line.trim())
+    .filter(Boolean)
+
+  const courses = []
+  for (const line of lines) {
+    const wd = line.match(/(?:周|星期)\s*([一二三四五六日天1-7])/)
+    if (!wd) continue
+    const weekday = weekdayFromChar(wd[1])
+    if (!weekday) continue
+
+    const sec = line.match(/第?\s*(\d{1,2})\s*(?:[-~—至、,，]\s*(\d{1,2}))?\s*节/)
+    if (!sec) continue
+    const start = Number(sec[1])
+    const end = sec[2] ? Number(sec[2]) : start
+    if (start < 1 || start > 13 || end < start || end > 13) continue
+
+    let rest = line
+      .replace(/(?:周|星期)\s*[一二三四五六日天1-7]/, '')
+      .replace(/第?\s*\d{1,2}\s*(?:[-~—至、,，]\s*\d{1,2})?\s*节/, '')
+      .replace(/[：:]/g, ' ')
+      .trim()
+
+    const locMatch = rest.match(/([A-Za-z]-?\d{1,3}(?:-\d{1,4})?|教学楼\S*|[A-Za-z]\d{2,4})/)
+    const location = locMatch ? locMatch[1] : ''
+    if (locMatch) rest = rest.replace(locMatch[1], '')
+
+    const name = rest.replace(/\s+/g, ' ').trim()
+    if (!name) continue
+
+    const sections = []
+    for (let i = start; i <= end; i++) sections.push(i)
+    courses.push({ name, location, weekday, sections })
+  }
+  return courses
+}
+
+/** 智能解析：AI 优先，失败/空结果走本地正则 */
+async function handleSmartParse() {
+  const text = importText.value.trim()
+  if (!text) {
+    importError.value = '请先粘贴课表文本'
+    return
+  }
+  if (parsing.value) return
+
+  parsing.value = true
+  importError.value = ''
+  try {
+    let list = []
+    try {
+      list = await parseWithAi(text)
+    } catch (err) {
+      console.warn('[课表] AI 解析失败，改用本地正则：', err?.message || err)
+    }
+    if (!list.length) list = localParse(text)
+
+    if (!list.length) {
+      importError.value =
+        '未能识别出课程。可切换到「JSON 直贴」手动填写，或检查文本里是否包含「周一/第1-2节」这类信息。'
+      return
+    }
+    previewCourses.value = list.map(toEditable)
+    showPreview.value = true
+  } finally {
+    parsing.value = false
+  }
+}
+
+/** JSON 直贴：校验后同样进预览 */
+function handleJsonPreview() {
   importError.value = ''
   try {
     const parsed = parseCourses(importText.value)
-    courses.value = parsed
-    saveCourses(parsed)
-    importOpen.value = false
-    showToast(`已导入 ${parsed.length} 门课程`, 'success')
+    previewCourses.value = parsed.map(toEditable)
+    showPreview.value = true
   } catch (err) {
     importError.value = err?.message || String(err)
   }
+}
+
+/** 预览确认：写入 localStorage */
+function confirmPreview() {
+  const list = previewCourses.value
+    .map((row) => ({
+      name: String(row.name || '').trim(),
+      location: String(row.location || '').trim(),
+      weekday: Number(row.weekday),
+      sections: parseSections(row.sectionsText)
+    }))
+    .filter(c => c.name && c.weekday >= 1 && c.weekday <= 7 && c.sections.length)
+
+  if (!list.length) {
+    importError.value = '没有有效课程：课程名、星期、节次都不能为空'
+    return
+  }
+
+  courses.value = list
+  saveCourses(list)
+  importOpen.value = false
+  resetImport()
+  showToast(`已导入 ${list.length} 门课程`, 'success')
 }
 
 onMounted(() => {
@@ -245,30 +467,117 @@ onMounted(() => {
     <div v-if="importOpen" class="modal-mask" @click.self="closeImport">
       <div class="modal">
         <header class="modal-head">
-          <h2>导入课表</h2>
+          <h2>{{ showPreview ? '确认导入' : '导入课表' }}</h2>
           <button class="modal-close" aria-label="关闭" @click="closeImport">✕</button>
         </header>
 
-        <p class="modal-tip">粘贴 JSON 数组，字段说明：</p>
-        <pre class="modal-example">[
-  {"name": "高等数学", "location": "C-5-409", "weekday": 1, "sections": [1, 2]},
-  {"name": "大学英语", "location": "C-5-548", "weekday": 3, "sections": [3, 4]}
-]</pre>
-        <p class="modal-hint">weekday：1=周一 … 7=周日；sections：1-13 节</p>
+        <!-- 第一步：输入 -->
+        <template v-if="!showPreview">
+          <div class="import-tabs">
+            <button
+              type="button"
+              :class="{ active: importMode === 'smart' }"
+              @click="importMode = 'smart'"
+            >✨ 智能解析</button>
+            <button
+              type="button"
+              :class="{ active: importMode === 'json' }"
+              @click="importMode = 'json'"
+            >{ } JSON 直贴</button>
+          </div>
 
-        <textarea
-          v-model="importText"
-          class="import-text"
-          rows="8"
-          placeholder="在这里粘贴 JSON…"
-        ></textarea>
+          <p class="modal-tip">
+            {{ importMode === 'smart'
+              ? '把课表文字直接粘进来，格式乱一点没关系：'
+              : '粘贴 JSON 数组（字段：name / location / weekday / sections）：' }}
+          </p>
 
-        <p v-if="importError" class="import-error">{{ importError }}</p>
+          <textarea
+            v-model="importText"
+            class="import-text"
+            :class="{ mono: importMode === 'json' }"
+            rows="8"
+            :placeholder="importMode === 'smart' ? IMPORT_PLACEHOLDER_SMART : IMPORT_PLACEHOLDER_JSON"
+          ></textarea>
 
-        <footer class="modal-foot">
-          <button class="cancel-btn" @click="closeImport">取消</button>
-          <button class="confirm-btn" @click="confirmImport">导入</button>
-        </footer>
+          <details class="import-help">
+            <summary>📷 使用说明：截图怎么导入？</summary>
+            <ol>
+              <li>在微信里打开课表截图，<b>长按图片 →「提取文字」</b> → 全选复制；</li>
+              <li>或在小程序 / 教务系统里直接全选复制课表文字；</li>
+              <li>粘贴到上面的输入框，点「解析并预览」；</li>
+              <li>解析结果可以逐项修改，确认无误再点「确认导入」。</li>
+            </ol>
+          </details>
+
+          <p v-if="importError" class="import-error">{{ importError }}</p>
+
+          <footer class="modal-foot">
+            <button class="cancel-btn" type="button" @click="closeImport">取消</button>
+            <button
+              class="confirm-btn"
+              type="button"
+              :disabled="parsing"
+              @click="importMode === 'json' ? handleJsonPreview() : handleSmartParse()"
+            >
+              {{ parsing ? '解析中…' : '解析并预览' }}
+            </button>
+          </footer>
+        </template>
+
+        <!-- 第二步：可编辑预览 -->
+        <template v-else>
+          <p class="modal-tip">请核对并修改（节次填 1-2、3-4 这种格式），确认后写入课表：</p>
+
+          <div class="preview-wrap">
+            <table class="preview-table">
+              <thead>
+                <tr>
+                  <th>课程</th>
+                  <th>星期</th>
+                  <th>节次</th>
+                  <th>地点</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, index) in previewCourses" :key="index">
+                  <td><input v-model="row.name" class="cell-input" placeholder="课程名" /></td>
+                  <td>
+                    <select v-model.number="row.weekday" class="cell-input">
+                      <option v-for="(day, i) in WEEKDAYS" :key="day" :value="i + 1">{{ day }}</option>
+                    </select>
+                  </td>
+                  <td><input v-model="row.sectionsText" class="cell-input" placeholder="1-2" /></td>
+                  <td><input v-model="row.location" class="cell-input" placeholder="地点" /></td>
+                  <td>
+                    <button
+                      class="row-del"
+                      type="button"
+                      aria-label="删除这一行"
+                      @click="previewCourses.splice(index, 1)"
+                    >✕</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="!previewCourses.length" class="preview-empty">没有可导入的课程，请返回重新解析。</p>
+          </div>
+
+          <p v-if="importError" class="import-error">{{ importError }}</p>
+
+          <footer class="modal-foot">
+            <button class="cancel-btn" type="button" @click="showPreview = false">返回修改</button>
+            <button
+              class="confirm-btn"
+              type="button"
+              :disabled="!previewCourses.length"
+              @click="confirmPreview"
+            >
+              确认导入 {{ previewCourses.length }} 门
+            </button>
+          </footer>
+        </template>
       </div>
     </div>
   </div>
@@ -436,13 +745,63 @@ onMounted(() => {
 
 .import-text {
   width: 100%; box-sizing: border-box; padding: 10px 12px;
-  font-size: 12px; font-family: Consolas, monospace; line-height: 1.6;
+  font-size: 12.5px; font-family: inherit; line-height: 1.6;
   color: #1f2328; background: #f7f9fc; border: 1px solid #e6eaf0;
   border-radius: 10px; outline: none; resize: vertical;
 }
+.import-text.mono { font-family: Consolas, monospace; font-size: 11px; }
 .import-text:focus { background: #fff; border-color: #91caff; box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12); }
 
 .import-error { margin: 8px 0 0; font-size: 12px; color: #dc2626; }
+
+/* 智能解析 / JSON 直贴 切换 */
+.import-tabs {
+  display: flex; gap: 4px; margin: 12px 0 4px; padding: 3px;
+  background: #f4f6fa; border-radius: 10px;
+}
+.import-tabs button {
+  flex: 1; padding: 7px 10px; font-size: 12.5px; color: #6b7684;
+  background: transparent; border: none; border-radius: 8px;
+  cursor: pointer; font-family: inherit;
+}
+.import-tabs button.active {
+  color: #1677ff; background: #fff; font-weight: 600;
+  box-shadow: 0 1px 4px rgba(15, 35, 70, 0.08);
+}
+
+/* 使用说明折叠面板 */
+.import-help {
+  margin: 10px 0 0; padding: 8px 10px; font-size: 11.5px; color: #6b7684;
+  background: #f7f9fc; border: 1px solid #e9edf3; border-radius: 9px;
+}
+.import-help summary { cursor: pointer; color: #1677ff; font-weight: 600; }
+.import-help ol { margin: 8px 0 0; padding-left: 18px; line-height: 1.9; }
+
+/* 可编辑预览表格 */
+.preview-wrap {
+  max-height: 46vh; overflow: auto; margin-top: 8px;
+  border: 1px solid #e9edf3; border-radius: 10px;
+}
+.preview-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.preview-table th {
+  position: sticky; top: 0; z-index: 1; padding: 8px 6px;
+  text-align: left; font-size: 11px; color: #8f959e;
+  background: #fbfcfd; border-bottom: 1px solid #eef1f5; white-space: nowrap;
+}
+.preview-table td { padding: 4px 6px; border-bottom: 1px solid #f2f4f7; }
+.cell-input {
+  width: 100%; box-sizing: border-box; padding: 6px 8px;
+  font-size: 12px; font-family: inherit; color: #1f2328;
+  background: #fff; border: 1px solid #e6eaf0; border-radius: 7px; outline: none;
+}
+.cell-input:focus { border-color: #91caff; box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.1); }
+select.cell-input { cursor: pointer; }
+.row-del {
+  width: 24px; height: 24px; padding: 0; font-size: 10px; color: #8f959e;
+  background: #f4f5f7; border: none; border-radius: 50%; cursor: pointer;
+}
+.row-del:hover { color: #fff; background: #dc2626; }
+.preview-empty { margin: 0; padding: 20px; text-align: center; font-size: 12px; color: #9aa4af; }
 
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .cancel-btn {
@@ -465,5 +824,8 @@ onMounted(() => {
   .week-switch { flex: 1; }
   .week-label { min-width: 0; flex: 1; font-size: 12px; }
   .import-btn { flex-shrink: 0; }
+  /* 预览表格在窄屏横向滚动，避免四列挤成一条 */
+  .preview-table { min-width: 520px; }
+  .modal { padding: 14px; }
 }
 </style>
