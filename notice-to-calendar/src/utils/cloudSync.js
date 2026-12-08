@@ -70,20 +70,18 @@ export async function pullRemote(userId) {
 
 /**
  * 推送本地数据。
+ * updatedAt 由服务端（Worker）生成，客户端不传，避免设备时钟偏差污染版本号。
+ *
  * @param {string} userId
  * @param {any} data
- * @returns {Promise<boolean>} 成功 true，失败 false
+ * @returns {Promise<number | null>} 成功返回服务端 updatedAt，失败返回 null
  */
 export async function pushRemote(userId, data) {
   const id = normalizeUserId(userId)
-  if (!id || data === undefined) return false
+  if (!id || data === undefined) return null
 
   const url = `${syncBase()}${SYNC_PATH}`
-  const payload = {
-    userId: id,
-    data,
-    updatedAt: Date.now()
-  }
+  const payload = { userId: id, data }
   console.log('[cloudSync] push 请求：', url)
   console.log('[cloudSync] push 发送数据：', payload)
 
@@ -100,7 +98,7 @@ export async function pushRemote(userId, data) {
 
     if (!response.ok) {
       console.warn(`[cloudSync] 推送失败：HTTP ${response.status}（KV 可能未绑定）`)
-      return false
+      return null
     }
 
     let result = null
@@ -110,10 +108,13 @@ export async function pushRemote(userId, data) {
       result = null
     }
     console.log('[cloudSync] push 返回数据：', result)
-    return true
+
+    // 以服务端时间戳为准
+    const serverUpdatedAt = Number(result?.updatedAt || 0)
+    return serverUpdatedAt || null
   } catch (err) {
     console.warn('[cloudSync] 推送异常（离线或接口不可用）：', err?.message || err)
-    return false
+    return null
   }
 }
 
@@ -134,8 +135,8 @@ export function createDebouncedPush(userId, delay = 2000) {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
-      pushRemote(userId, latest).then((ok) => {
-        if (!ok) {
+      pushRemote(userId, latest).then((serverUpdatedAt) => {
+        if (!serverUpdatedAt) {
           console.warn('[cloudSync] 离线模式：数据已存本地，下次联网后台补推')
         }
       })

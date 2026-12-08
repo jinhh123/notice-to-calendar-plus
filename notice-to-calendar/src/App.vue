@@ -33,11 +33,13 @@ const loggingIn = ref(false)
 const needLogin = ref(!nickname.value)
 
 const META_BASE = 'sync_meta'
+const PENDING_BASE = 'sync_pending_push'
 const PUSH_DELAY = 2000
 const PULL_THROTTLE = 5000
+const RETRY_INTERVAL = 30000
 
 let pushTimer = null
-let pendingPush = false
+let retryTimer = null
 let applyingRemote = false
 let lastPullAt = 0
 
@@ -64,13 +66,48 @@ function writeMeta(updatedAt) {
   }
 }
 
-/** 首次登录时，把无前缀的历史数据迁移到当前用户名下 */
+// ------------------------------------------------------------------ 待推送标记（持久化）
+function pendingKey() {
+  return scopedKey(PENDING_BASE)
+}
+
+function setPending(flag) {
+  try {
+    if (flag) localStorage.setItem(pendingKey(), '1')
+    else localStorage.removeItem(pendingKey())
+  } catch {
+    // 忽略
+  }
+}
+
+function hasPending() {
+  try {
+    return localStorage.getItem(pendingKey()) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** 首次登录时，把历史数据迁移到当前 userId 名下 */
 function migrateLegacySchedules() {
   try {
     const target = scopedKey('notice_schedules')
-    const legacy = localStorage.getItem('notice_schedules')
-    if (legacy && !localStorage.getItem(target)) {
-      localStorage.setItem(target, legacy)
+    if (localStorage.getItem(target)) return // 已有目标数据，不覆盖
+
+    const nickname = getNickname()
+    const candidates = [
+      'notice_schedules',                                  // 最早的无前缀数据
+      nickname ? `user_${nickname}_notice_schedules` : ''  // 上一版「昵称前缀」数据
+    ].filter(Boolean)
+
+    for (const key of candidates) {
+      const legacy = localStorage.getItem(key)
+      if (legacy) {
+        localStorage.setItem(target, legacy)
+        // P0-2：同步写入本地版本时间，避免随后 pull 判定「本地更旧」而覆盖刚迁移的数据
+        writeMeta(Date.now())
+        return
+      }
     }
   } catch {
     // 忽略
@@ -88,9 +125,15 @@ async function pullAndApply() {
   const localMeta = readMeta()
   if (remote.updatedAt <= localMeta.updatedAt) return // 本地更新，跳过
 
+  // 云端数据必须是数组；null/对象/字符串等脏数据一律保留本地，绝不覆盖清空
+  if (!Array.isArray(remote.data)) {
+    console.warn('[sync] 云端数据不是数组，已保留本地数据：', remote.data)
+    return
+  }
+
   applyingRemote = true
   try {
-    saveSchedules(Array.isArray(remote.data) ? remote.data : [])
+    saveSchedules(remote.data)
     writeMeta(remote.updatedAt)
   } finally {
     applyingRemote = false
@@ -122,12 +165,12 @@ function schedulePush() {
   pushTimer = setTimeout(async () => {
     pushTimer = null
     const data = loadSchedules()
-    const ok = await pushRemote(userId, data)
-    if (ok) {
-      pendingPush = false
-      writeMeta(Date.now())
+    const serverUpdatedAt = await pushRemote(userId, data)
+    if (serverUpdatedAt) {
+      setPending(false)
+      writeMeta(serverUpdatedAt) // 以服务端时间戳为准
     } else {
-      pendingPush = true
+      setPending(true)
       showToast('当前处于离线模式，数据已存本地', 'info', 5000)
     }
   }, PUSH_DELAY)
@@ -139,10 +182,19 @@ function onDataChanged() {
 }
 
 function onOnline() {
-  if (pendingPush) {
-    pendingPush = false
+  if (hasPending()) {
     schedulePush()
   }
+}
+
+/** 离线补推：每 30 秒检查一次持久化的 pending 标记 */
+function startRetry() {
+  if (retryTimer) return
+  retryTimer = setInterval(() => {
+    if (loadUserId() && hasPending()) {
+      schedulePush()
+    }
+  }, RETRY_INTERVAL)
 }
 
 // ------------------------------------------------------------------ 登录
@@ -176,6 +228,8 @@ async function handleLogin() {
     // 新身份：各页面按新前缀重读本地，再拉云端
     window.dispatchEvent(new CustomEvent('kb:data-replaced'))
     await pullAndApply()
+    // 该身份若有离线遗留的待推送数据，登录后补推
+    if (hasPending()) schedulePush()
   } catch (err) {
     showToast(`登录失败：${err?.message || err}`, 'error')
   } finally {
@@ -203,14 +257,22 @@ onMounted(async () => {
     } else {
       migrateLegacySchedules()
       await pullIfNeeded()
+      // 上次离线遗留的待推送数据，启动时补推
+      if (hasPending()) schedulePush()
     }
   }
+
+  startRetry()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('kb:data-changed', onDataChanged)
   window.removeEventListener('online', onOnline)
   if (pushTimer) clearTimeout(pushTimer)
+  if (retryTimer) {
+    clearInterval(retryTimer)
+    retryTimer = null
+  }
 })
 </script>
 

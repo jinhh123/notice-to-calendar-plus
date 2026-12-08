@@ -63,11 +63,26 @@ export async function onRequestGet(context) {
       return json({ userId, data: null, updatedAt: 0 })
     }
 
-    return json({
-      userId,
-      data: parsed?.data ?? null,
-      updatedAt: Number(parsed?.updatedAt || 0)
-    })
+    // 兼容最老格式：KV 里直接存了数组
+    if (Array.isArray(parsed)) {
+      const updatedAt = Date.now()
+      await env.MY_KV.put(userId, JSON.stringify({ userId, data: parsed, updatedAt }))
+      return json({ userId, data: parsed, updatedAt })
+    }
+
+    const data = parsed?.data ?? null
+    let updatedAt = Number(parsed?.updatedAt || 0)
+
+    // 老数据没有 updatedAt：用服务端当前时间兜底并回写，
+    // 避免每次读取都返回 0 导致「云端有数据却永远拉不下来」
+    if (!updatedAt) {
+      updatedAt = Date.now()
+      if (data != null) {
+        await env.MY_KV.put(userId, JSON.stringify({ ...parsed, userId, updatedAt }))
+      }
+    }
+
+    return json({ userId, data, updatedAt })
   } catch (err) {
     return json({ error: '读取 KV 失败: ' + err.message }, 500)
   }
@@ -99,7 +114,8 @@ export async function onRequestPost(context) {
     return json({ error: '缺少 data 字段' }, 400)
   }
 
-  const updatedAt = Number(body.updatedAt || Date.now())
+  // 时间戳一律由服务端生成，客户端传入的 updatedAt 不采信（防设备时钟偏差）
+  const updatedAt = Date.now()
   const record = { userId, data: body.data, updatedAt }
 
   try {

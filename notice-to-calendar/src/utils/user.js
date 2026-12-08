@@ -67,10 +67,16 @@ export function setUserId(id) {
   }
 }
 
-/** 业务 key 加用户前缀，隔离不同用户 */
+/**
+ * 业务 key 加用户前缀，隔离不同用户。
+ *
+ * 前缀用 userId（昵称+密码哈希），而不是昵称：
+ *   同一昵称、不同密码 = 不同身份，绝不能共享本地数据。
+ *   例：user1_a1b2c3d4_notice_schedules
+ */
 export function scopedKey(key) {
-  const nickname = getNickname()
-  return nickname ? `user_${nickname}_${key}` : String(key)
+  const userId = loadUserId()
+  return userId ? `${userId}_${key}` : String(key)
 }
 
 /** 昵称转拼音（User1 → user1，洪哥 → hongge）；tiny-pinyin 动态加载 */
