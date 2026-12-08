@@ -358,6 +358,12 @@ function switchView(view) {
   router.replace({ query }).catch(() => {})
 }
 
+/** 设置面板是 App.vue 里的全局弹窗，这里用事件通知它打开 */
+function openSettingsPanel() {
+  drawerOpen.value = false
+  window.dispatchEvent(new CustomEvent('kb:open-settings'))
+}
+
 // 弹窗打开期间锁定 body 滚动，避免背景日历跟着手指滑动
 let bodyOverflowBackup = ''
 watch(selectedDay, (open) => {
@@ -443,10 +449,12 @@ const viewTitle = computed(() => {
         <a class="nav-item" :class="{ active: currentView === 'timeline' }" @click="switchView('timeline')">📊 时间线视图</a>
         <a class="nav-item" :class="{ active: currentView === 'timetable' }" @click="switchView('timetable')">🗓️ 课表</a>
         <a class="nav-item" :class="{ active: currentView === 'list' }" @click="switchView('list')">📋 所有日程</a>
-        <a class="nav-item">⚙️ 设置</a>
 
         <a class="nav-item" :class="{ active: currentView === 'console' }" @click="switchView('console')">🧭 控制台</a>
         <a class="nav-item" :class="{ active: currentView === 'kickstarter' }" @click="switchView('kickstarter')">🧊 破冰</a>
+
+        <!-- 设置固定放在最下面 -->
+        <a class="nav-item settings-nav" @click="openSettingsPanel">⚙️ 设置</a>
       </nav>
       
       <div class="sidebar-bottom" v-show="!sidebarCollapsed">
@@ -751,6 +759,8 @@ const viewTitle = computed(() => {
 }
 .nav-item:hover { background: #f2f4f7; color: #1f2328; }
 .nav-item.active { background: #e8f2ff; color: #1677ff; font-weight: 600; }
+/* 设置独立成组，固定在导航最下方 */
+.settings-nav { margin-top: 10px; border-top: 1px solid #f0f2f5; border-radius: 0 0 10px 10px; padding-top: 14px; }
 .sidebar-bottom { margin-top: auto; }
 
 /* 主内容区样式 */

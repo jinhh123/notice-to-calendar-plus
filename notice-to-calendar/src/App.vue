@@ -506,6 +506,8 @@ onMounted(async () => {
   window.addEventListener('kb:data-changed', onDataChanged)
   window.addEventListener('online', onOnline)
   window.addEventListener('beforeinstallprompt', onBeforeInstall)
+  // 侧边栏「设置」在 HomeView 里，用事件通知这里打开全局设置弹窗
+  window.addEventListener('kb:open-settings', openSettings)
 
   if (!needLogin.value) {
     if (!loadUserId()) {
@@ -529,6 +531,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('kb:data-changed', onDataChanged)
   window.removeEventListener('online', onOnline)
   window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+  window.removeEventListener('kb:open-settings', openSettings)
   if (pushTimer) clearTimeout(pushTimer)
   if (retryTimer) {
     clearInterval(retryTimer)
