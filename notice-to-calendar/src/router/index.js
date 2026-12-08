@@ -10,16 +10,14 @@ const routes = [
     component: HomeView
   },
   {
+    // 控制台已并入 HomeView 主布局（带侧边栏）；旧直链重定向到首页并切到控制台视图
     path: '/console',
-    name: 'Control',
-    // 本地知识库控制台：状态 + 扫描/暂停/日志/目录
-    component: () => import('../views/ControlView.vue')
+    redirect: { path: '/', query: { view: 'console' } }
   },
   {
+    // 破冰已并入 HomeView 主布局（带侧边栏）；旧直链重定向到首页并切到破冰视图
     path: '/kickstarter',
-    name: 'Kickstarter',
-    // 破冰助手：独立任务池 + AI 两分钟启动动作，路由级懒加载
-    component: () => import('../views/KickstarterView.vue')
+    redirect: { path: '/', query: { view: 'kickstarter' } }
   },
   {
     // 课表已并入 HomeView 主布局（带侧边栏）；旧直链重定向到首页并切到课表视图

@@ -94,7 +94,11 @@ function handleSend() {
 .input-row { display: flex; gap: 8px; align-items: flex-end; }
 textarea {
   flex: 1; padding: 9px 10px; border: 1px solid #e6e9ed; border-radius: 10px;
-  resize: none; font-family: inherit; font-size: 13px; color: #1f2328; background: #fbfcfd;
+  /* 允许手动拖拽高度：默认 80px，最高 300px */
+  resize: vertical;
+  min-height: 80px;
+  max-height: 300px;
+  font-family: inherit; font-size: 13px; color: #1f2328; background: #fbfcfd;
   outline: none; transition: all 0.2s ease;
 }
 textarea:focus { border-color: #91caff; background: #fff; box-shadow: 0 0 0 3px rgba(22,119,255,0.1); }
@@ -131,7 +135,7 @@ button:disabled { opacity: 0.6; cursor: not-allowed; box-shadow: none; transform
   .bubble { font-size: 12px; padding: 6px 10px; border-radius: 8px; }
   .hint { font-size: 12px; }
   .input-row { gap: 6px; }
-  textarea { height: 64px; font-size: 13px; padding: 8px; }
+  textarea { min-height: 64px; max-height: 200px; font-size: 13px; padding: 8px; }
   button { padding: 8px 14px; font-size: 12px; border-radius: 8px; }
 }
 </style>

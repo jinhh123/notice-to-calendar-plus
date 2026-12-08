@@ -10,6 +10,11 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
+defineProps({
+  // 嵌入主布局时隐藏返回栏，并去掉全屏高度
+  embedded: { type: Boolean, default: false }
+})
+
 const API_BASE = (
   import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 ).replace(/\/+$/, '')
@@ -162,8 +167,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="console-page">
-    <div class="pagebar">
+  <section class="console-page" :class="{ embedded }">
+    <!-- 独立路由时显示返回栏；嵌入主布局时隐藏，避免侧边栏丢失 -->
+    <div v-if="!embedded" class="pagebar">
       <RouterLink to="/" class="back-link">← 返回日程</RouterLink>
       <span class="page-name">知识库控制台</span>
       <button class="standalone" type="button" @click="openStandalone">🪟 独立窗口</button>
@@ -315,6 +321,14 @@ onBeforeUnmount(() => {
   color: #1f2328;
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   box-sizing: border-box;
+}
+/* 嵌入主布局：不再全屏，随右侧内容区滚动 */
+.console-page.embedded {
+  min-height: 100%;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  overflow-y: auto;
 }
 .pagebar { display: flex; align-items: center; gap: 10px; max-width: 1180px; margin: 0 auto 16px; }
 .back-link { padding: 7px 14px; font-size: 13px; color: #57606a; background: #fff; border: 1px solid #e6eaf0; border-radius: 9px; text-decoration: none; }

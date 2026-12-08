@@ -8,6 +8,11 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { addSchedule } from '../modules/storage'
+
+defineProps({
+  // 嵌入主布局时隐藏返回栏，并去掉全屏高度
+  embedded: { type: Boolean, default: false }
+})
 import { getBeijingToday } from '../modules/parser'
 import { showToast } from '../utils/toast'
 import { scopedKey } from '../utils/user'
@@ -291,14 +296,18 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="kickstarter">
-    <div class="pagebar">
+  <section class="kickstarter" :class="{ embedded }">
+    <!-- 独立路由时显示返回栏；嵌入主布局时隐藏，避免侧边栏丢失 -->
+    <div v-if="!embedded" class="pagebar">
       <RouterLink to="/" class="back-link">← 返回日程</RouterLink>
       <span class="page-name">破冰助手 · Kickstarter</span>
       <span v-if="streak.streak > 0" class="streak-badge">🔥 已连续启动 {{ streak.streak }} 天</span>
     </div>
 
     <header class="hero">
+      <div v-if="embedded && streak.streak > 0" class="streak-badge inline">
+        🔥 已连续启动 {{ streak.streak }} 天
+      </div>
       <h1>不想开始？先动两分钟。</h1>
       <p class="hero-sub">把最近的大任务丢进池子，让 AI 给你一个「2 分钟就能做完」的纯物理动作。</p>
     </header>
@@ -371,6 +380,19 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* 嵌入主布局：不再全屏，随右侧内容区滚动 */
+.kickstarter.embedded {
+  min-height: 100%;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  overflow-y: auto;
+}
+.streak-badge.inline {
+  display: inline-block;
+  margin: 0 0 10px;
 }
 
 .pagebar { display: flex; align-items: center; gap: 10px; max-width: 820px; margin: 0 auto; width: 100%; }

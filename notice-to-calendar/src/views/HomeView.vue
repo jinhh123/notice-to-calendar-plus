@@ -1,10 +1,12 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ChatWindow from '../components/ChatWindow.vue'
 import CalendarView from '../components/CalendarView.vue'
 import TimelineView from '../components/TimelineView.vue'
 import TimetableView from './TimetableView.vue'
+import KickstarterView from './KickstarterView.vue'
+import ControlView from './ControlView.vue'
 import {
   parseText,
   normalizeDate,
@@ -13,6 +15,7 @@ import {
   weekdayOfDayNumber
 } from '../modules/parser'
 import { loadSchedules, addSchedule, removeSchedule, updateSchedule, saveSchedules } from '../modules/storage'
+import { scopedKey } from '../utils/user'
 // 注意：这里假设你已经把 ics.js 改成了 exporter.js 并实现了图片导出。如果还没改，这行会报错，请告诉我。
 import { exportToImage } from '../modules/exporter'
 import { exportToICS } from '../modules/icsExporter'
@@ -22,13 +25,11 @@ const route = useRoute()
 const schedules = ref(loadSchedules())
 const selectedDay = ref(null)
 const editingIds = ref(new Set()) // 详情弹窗里处于「编辑态」的日程 id
+const guideDismissed = ref(false) // 首次引导是否已被关闭
 // 支持 /?view=timetable 直链（旧 /timetable 路由会重定向到这里）
 const initialView = String(route.query.view || '')
-const currentView = ref(
-  ['calendar', 'timeline', 'list', 'timetable'].includes(initialView)
-    ? initialView
-    : 'calendar'
-)
+const VIEWS = ['calendar', 'timeline', 'list', 'timetable', 'kickstarter', 'console']
+const currentView = ref(VIEWS.includes(initialView) ? initialView : 'calendar')
 const sidebarCollapsed = ref(false) // 新增：控制侧边栏折叠
 const chatWindowRef = ref(null) // 新增：用于向聊天窗口回写提示消息
 const isParsing = ref(false) // 解析中：防重复提交
@@ -86,9 +87,10 @@ async function handleSend(text, fallbackStartDate = '') {
     // 只有通过校验才写入存储
     schedules.value = addSchedule(parsed)
 
-    // 走了本地降级时给出提示
+    // 走了本地降级时给出更友好的提示（AI 超时 / Key 额度 / 接口异常都会走到这里）
     if (parsed.isFallback) {
-      chatWindowRef.value?.addAiMessage('⚡ 网络延迟，已启用本地极速解析')
+      chatWindowRef.value?.addAiMessage('⚡ AI 服务暂不可用，已用本地正则解析（结果可能不够精确）')
+      showToast('AI 服务暂不可用，已用本地正则解析', 'info', 4000)
     }
 
     // 成功反馈
@@ -345,9 +347,15 @@ function closeModal() {
 }
 
 // 切换视图（移动端同时收起抽屉）
+const router = useRouter()
+
 function switchView(view) {
   currentView.value = view
   drawerOpen.value = false
+
+  // 同步到 URL：刷新后保持当前视图，且不会重新挂载侧边栏
+  const query = view === 'calendar' ? {} : { view }
+  router.replace({ query }).catch(() => {})
 }
 
 // 弹窗打开期间锁定 body 滚动，避免背景日历跟着手指滑动
@@ -366,8 +374,23 @@ function reloadSchedules() {
   schedules.value = loadSchedules()
 }
 
+/** 关闭首次引导：记住状态，不再反复弹出 */
+function dismissGuide() {
+  guideDismissed.value = true
+  try {
+    localStorage.setItem(scopedKey('guide_dismissed'), '1')
+  } catch {
+    // 忽略
+  }
+}
+
 onMounted(() => {
   window.addEventListener('kb:data-replaced', reloadSchedules)
+  try {
+    guideDismissed.value = localStorage.getItem(scopedKey('guide_dismissed')) === '1'
+  } catch {
+    // 忽略
+  }
 })
 
 onBeforeUnmount(() => {
@@ -395,6 +418,8 @@ const sortedSchedules = computed(() => {
 const viewTitle = computed(() => {
   if (currentView.value === 'timeline') return '排期时间线'
   if (currentView.value === 'timetable') return '我的课表'
+  if (currentView.value === 'kickstarter') return '破冰助手'
+  if (currentView.value === 'console') return '知识库控制台'
   return currentView.value === 'calendar' ? '我的日程' : '所有日程清单'
 })
 </script>
@@ -420,8 +445,8 @@ const viewTitle = computed(() => {
         <a class="nav-item" :class="{ active: currentView === 'list' }" @click="switchView('list')">📋 所有日程</a>
         <a class="nav-item">⚙️ 设置</a>
 
-        <RouterLink to="/console" class="nav-item">🧭 控制台</RouterLink>
-        <RouterLink to="/kickstarter" class="nav-item">🧊 破冰</RouterLink>
+        <a class="nav-item" :class="{ active: currentView === 'console' }" @click="switchView('console')">🧭 控制台</a>
+        <a class="nav-item" :class="{ active: currentView === 'kickstarter' }" @click="switchView('kickstarter')">🧊 破冰</a>
       </nav>
       
       <div class="sidebar-bottom" v-show="!sidebarCollapsed">
@@ -434,7 +459,7 @@ const viewTitle = computed(() => {
       <header class="main-header">
         <button class="menu-btn" @click="drawerOpen = true" aria-label="打开菜单">☰</button>
         <h1>{{ viewTitle }}</h1>
-        <div v-if="currentView !== 'timetable'" class="actions">
+        <div v-if="['calendar', 'timeline', 'list'].includes(currentView)" class="actions">
           <button class="export ghost" @click="handleExportICS">导出日历(.ics)</button>
           <button class="export" :disabled="exporting" @click="handleExport">
             {{ exporting ? '导出中…' : '导出图片' }}
@@ -446,9 +471,14 @@ const viewTitle = computed(() => {
         <div v-if="currentView === 'calendar'" id="calendar-wrapper">
           <CalendarView :schedules="schedules" @day-click="handleDayClick" />
 
-          <!-- 空日历引导：告诉用户第一步做什么 -->
-          <div v-if="!schedules.length" class="first-guide">
+          <!-- 空日历引导：可关闭，关闭后不再弹出 -->
+          <div
+            v-if="!schedules.length && !guideDismissed"
+            class="first-guide"
+            @click.self="dismissGuide"
+          >
             <div class="first-guide-card">
+              <button class="first-guide-close" type="button" aria-label="关闭引导" @click="dismissGuide">✕</button>
               <div class="first-guide-icon">👋</div>
               <h3>把群里的通知变成日程</h3>
               <p>把通知文本粘贴到输入框，点「发送」，就能自动变成日程。</p>
@@ -463,6 +493,14 @@ const viewTitle = computed(() => {
 
         <div v-else-if="currentView === 'timetable'" class="timetable-wrapper">
           <TimetableView />
+        </div>
+
+        <div v-else-if="currentView === 'kickstarter'" class="embed-wrapper">
+          <KickstarterView embedded />
+        </div>
+
+        <div v-else-if="currentView === 'console'" class="embed-wrapper">
+          <ControlView embedded />
         </div>
 
         <div v-else class="list-view">
@@ -747,7 +785,7 @@ const viewTitle = computed(() => {
   flex: 1; overflow: hidden; background: #fff; border-radius: 12px; padding: 18px;
   border: 1px solid #f0f1f3; box-shadow: 0 2px 8px rgba(0,0,0,0.04);
 }
-#calendar-wrapper, #timeline-wrapper, .timetable-wrapper { height: 100%; }
+#calendar-wrapper, #timeline-wrapper, .timetable-wrapper, .embed-wrapper { height: 100%; }
 #calendar-wrapper { position: relative; }
 
 /* 桌面端折叠侧边栏后，FAB 仍然可用（移动端由 @media 控制） */
@@ -757,13 +795,25 @@ const viewTitle = computed(() => {
 .first-guide {
   position: absolute; inset: 0; z-index: 5;
   display: flex; align-items: center; justify-content: center;
-  pointer-events: none;
+  background: rgba(249, 250, 251, 0.72);
+  backdrop-filter: blur(2px);
+  pointer-events: auto;
+  cursor: pointer;
 }
 .first-guide-card {
-  pointer-events: auto; width: min(360px, 90%); padding: 28px 24px;
+  position: relative; cursor: default;
+  width: min(360px, 90%); padding: 28px 24px;
   text-align: center; background: #fff; border: 1px solid #e9edf3;
   border-radius: 16px; box-shadow: 0 12px 40px rgba(15, 35, 70, 0.1);
 }
+.first-guide-close {
+  position: absolute; top: 10px; right: 10px;
+  width: 26px; height: 26px; padding: 0;
+  font-size: 11px; color: #8f959e;
+  background: #f4f5f7; border: none;
+  border-radius: 50%; cursor: pointer;
+}
+.first-guide-close:hover { background: #e9edf3; color: #57606a; }
 .first-guide-icon { font-size: 38px; line-height: 1; }
 .first-guide-card h3 { margin: 10px 0 8px; font-size: 17px; font-weight: 700; }
 .first-guide-card p { margin: 0 0 16px; font-size: 12.5px; line-height: 1.7; color: #8f959e; }
