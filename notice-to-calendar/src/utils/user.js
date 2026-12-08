@@ -109,15 +109,28 @@ function saveUserMap(map) {
   safeSet(USER_MAP_KEY, JSON.stringify(map))
 }
 
+/** 由昵称推导 4 位后缀：即使 localStorage 被清空，同一昵称也能拿回同一个 userId */
+function deterministicSuffix(name) {
+  let hash = 0
+  for (const ch of name) {
+    hash = (hash * 31 + ch.codePointAt(0)) >>> 0
+  }
+  return String(1000 + (hash % 9000))
+}
+
 /**
  * 生成/复用 userId：hongge_3921
- * - 同一昵称切走再切回，复用映射里的旧 id，不丢本地数据；
- * - 新昵称生成「拼音 + 4 位随机数」，避免撞车。
+ *
+ * 稳定性保证（三层）：
+ *   1. localStorage['user_id_map'] 持久化「昵称 -> userId」，同一昵称直接命中旧值；
+ *   2. 映射丢失时，后缀由昵称 hash 确定性推导（不是 Math.random），同一昵称结果不变；
+ *   3. 极端撞车（两个昵称算出同一 id）时顺延，避免串号。
  */
 export async function ensureUserId(nickname) {
   const name = String(nickname || '').trim()
   if (!name) return ''
 
+  // 1) 持久化映射优先：同一昵称永远返回同一个 userId
   const map = loadUserMap()
   const mapped = String(map[name] || '').trim()
   if (mapped) {
@@ -125,17 +138,23 @@ export async function ensureUserId(nickname) {
     return mapped
   }
 
+  // 2) 首次生成：拼音 + 由昵称确定性推导的 4 位后缀
   const slug = await slugifyNickname(name)
-  const used = new Set(Object.values(map).map(String))
-  let id = ''
-  for (let i = 0; i < 5; i++) {
-    const candidate = `${slug}_${Math.floor(1000 + Math.random() * 9000)}`
-    if (!used.has(candidate)) {
-      id = candidate
-      break
-    }
+  const suffix = deterministicSuffix(name)
+  let id = `${slug}_${suffix}`
+
+  // 3) 该 id 已被别的昵称占用时顺延，避免两个用户共用一个云端空间
+  const used = new Set(
+    Object.entries(map)
+      .filter(([key]) => key !== name)
+      .map(([, value]) => String(value))
+  )
+  let offset = 1
+  while (used.has(id) && offset < 100) {
+    const next = (Number(suffix) + offset * 137) % 9000 + 1000
+    id = `${slug}_${next}`
+    offset += 1
   }
-  if (!id) id = `${slug}_${Date.now().toString().slice(-4)}`
 
   map[name] = id
   saveUserMap(map)

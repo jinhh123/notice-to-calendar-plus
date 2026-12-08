@@ -35,12 +35,16 @@ export async function pullRemote(userId) {
   const id = normalizeUserId(userId)
   if (!id) return null
 
+  const url = syncUrl(id)
+  console.log('[cloudSync] pull 请求：', url)
+
   try {
-    const response = await fetch(syncUrl(id), {
+    const response = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store'
     })
+    console.log('[cloudSync] pull 响应状态：', response.status)
 
     if (!response.ok) {
       console.warn(`[cloudSync] 拉取失败：HTTP ${response.status}（KV 可能未绑定）`)
@@ -48,6 +52,8 @@ export async function pullRemote(userId) {
     }
 
     const payload = await response.json()
+    console.log('[cloudSync] pull 返回数据：', payload)
+
     if (!payload || typeof payload !== 'object' || payload.data == null) {
       return null
     }
@@ -72,25 +78,38 @@ export async function pushRemote(userId, data) {
   const id = normalizeUserId(userId)
   if (!id || data === undefined) return false
 
+  const url = `${syncBase()}${SYNC_PATH}`
+  const payload = {
+    userId: id,
+    data,
+    updatedAt: Date.now()
+  }
+  console.log('[cloudSync] push 请求：', url)
+  console.log('[cloudSync] push 发送数据：', payload)
+
   try {
-    const response = await fetch(`${syncBase()}${SYNC_PATH}`, {
+    const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json'
       },
-      body: JSON.stringify({
-        userId: id,
-        data,
-        updatedAt: Date.now()
-      })
+      body: JSON.stringify(payload)
     })
+    console.log('[cloudSync] push 响应状态：', response.status)
 
     if (!response.ok) {
       console.warn(`[cloudSync] 推送失败：HTTP ${response.status}（KV 可能未绑定）`)
       return false
     }
 
+    let result = null
+    try {
+      result = await response.json()
+    } catch {
+      result = null
+    }
+    console.log('[cloudSync] push 返回数据：', result)
     return true
   } catch (err) {
     console.warn('[cloudSync] 推送异常（离线或接口不可用）：', err?.message || err)

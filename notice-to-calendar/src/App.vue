@@ -8,7 +8,8 @@
  *   3. 业务写完本地后 dispatch 'kb:data-changed'，这里防抖 2 秒推送云端；
  *   4. 任何同步失败只提示「离线模式」，绝不影响页面使用。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { showToast } from './utils/toast'
 import {
   getNickname,
@@ -21,6 +22,7 @@ import {
 import { pullRemote, pushRemote } from './utils/cloudSync'
 import { loadSchedules, saveSchedules } from './modules/storage'
 
+const route = useRoute()
 const nickname = ref(getNickname())
 const loginInput = ref('')
 const loggingIn = ref(false)
@@ -28,10 +30,12 @@ const needLogin = ref(!nickname.value)
 
 const META_BASE = 'sync_meta'
 const PUSH_DELAY = 2000
+const PULL_THROTTLE = 5000
 
 let pushTimer = null
 let pendingPush = false
 let applyingRemote = false
+let lastPullAt = 0
 
 // ------------------------------------------------------------------ 同步元数据
 function metaKey() {
@@ -91,6 +95,19 @@ async function pullAndApply() {
   window.dispatchEvent(new CustomEvent('kb:data-replaced'))
   showToast('已从云端同步最新日程', 'success')
 }
+
+/** 路由刷新/切换时按需拉取，5 秒内不重复请求 */
+async function pullIfNeeded() {
+  const now = Date.now()
+  if (now - lastPullAt < PULL_THROTTLE) return
+  lastPullAt = now
+  await pullAndApply()
+}
+
+// 每次路由变化（含 F5 刷新后首次渲染）都尝试拉取云端
+watch(() => route.fullPath, () => {
+  pullIfNeeded()
+})
 
 // ------------------------------------------------------------------ 推送（防抖 2s）
 function schedulePush() {
@@ -167,7 +184,7 @@ onMounted(async () => {
     if (!getUserId()) {
       await ensureUserId(nickname.value)
     }
-    await pullAndApply()
+    await pullIfNeeded()
   }
 })
 
@@ -189,7 +206,7 @@ onBeforeUnmount(() => {
         v-model="loginInput"
         class="login-input"
         maxlength="20"
-        placeholder="例如：洪哥"
+        placeholder="例如：User1"
         @keyup.enter="handleLogin"
       />
       <button class="login-btn" :disabled="loggingIn" @click="handleLogin">
