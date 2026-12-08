@@ -34,6 +34,7 @@ const loginInput = ref('')
 const passwordInput = ref('')
 const loggingIn = ref(false)
 const needLogin = ref(!nickname.value)
+const nicknameUsed = ref(false) // 该昵称是否在本机使用过（不区分大小写）
 
 const META_BASE = 'sync_meta'
 const PENDING_BASE = 'sync_pending_push'
@@ -48,6 +49,7 @@ let lastPullAt = 0
 
 // ------------------------------------------------------------------ 同步状态指示
 const syncState = ref('idle') // idle / syncing / online / offline
+const remotePrompt = ref(null) // 首次登录且云端有数据时的确认弹窗 { data, updatedAt, count }
 const syncIcon = computed(() => {
   if (syncState.value === 'syncing') return '🔄'
   if (syncState.value === 'offline') return '⚡'
@@ -276,6 +278,18 @@ async function pullAndApply() {
     return
   }
 
+  // 首次登录（本地为空）且云端有数据：先弹窗确认，不自动灌入
+  const localList = loadSchedules()
+  if (!localList.length && remote.data.length > 0) {
+    remotePrompt.value = {
+      data: remote.data,
+      updatedAt: remote.updatedAt,
+      count: remote.data.length
+    }
+    syncState.value = 'online'
+    return
+  }
+
   applyingRemote = true
   try {
     saveSchedules(remote.data)
@@ -375,6 +389,7 @@ async function handleLogin() {
 
     setNickname(name)
     setUserId(userId)
+    rememberNickname(name)
     migrateUserIdData(legacyId, userId)
     migrateLegacySchedules()
 
@@ -410,6 +425,65 @@ async function copyUserId() {
 /** 设置视图在 HomeView 里，用事件通知它切换过去 */
 function goSettings() {
   window.dispatchEvent(new CustomEvent('kb:open-settings'))
+}
+
+/** 昵称占用检测：不区分大小写，只查本机记录 */
+function checkNicknameUsed() {
+  const name = loginInput.value.trim().toLowerCase()
+  if (!name) {
+    nicknameUsed.value = false
+    return
+  }
+  try {
+    const list = JSON.parse(localStorage.getItem('used_nicknames') || '[]')
+    nicknameUsed.value = Array.isArray(list) && list.includes(name)
+  } catch {
+    nicknameUsed.value = false
+  }
+}
+
+/** 登录成功后记住昵称（小写），供下次检测 */
+function rememberNickname(name) {
+  const key = String(name || '').trim().toLowerCase()
+  if (!key) return
+  try {
+    const list = JSON.parse(localStorage.getItem('used_nicknames') || '[]')
+    const next = Array.isArray(list) ? list : []
+    if (!next.includes(key)) {
+      next.push(key)
+      localStorage.setItem('used_nicknames', JSON.stringify(next))
+    }
+  } catch {
+    // 忽略
+  }
+}
+
+/** 导入云端数据 */
+function importRemote() {
+  const promptData = remotePrompt.value
+  if (!promptData) return
+
+  applyingRemote = true
+  try {
+    saveSchedules(promptData.data)
+    writeMeta(promptData.updatedAt)
+  } finally {
+    applyingRemote = false
+  }
+
+  remotePrompt.value = null
+  window.dispatchEvent(new CustomEvent('kb:data-replaced'))
+  showToast(`已导入 ${promptData.count} 条云端日程`, 'success')
+}
+
+/** 跳过云端数据：记住这次时间戳，避免每次刷新都弹 */
+function skipRemote() {
+  const promptData = remotePrompt.value
+  if (!promptData) return
+
+  remotePrompt.value = null
+  writeMeta(promptData.updatedAt)
+  showToast('已跳过云端数据，本地保持为空', 'info')
 }
 
 function handleSwitchUser() {
@@ -469,8 +543,12 @@ onBeforeUnmount(() => {
         class="login-input"
         maxlength="20"
         placeholder="例如：User1"
+        @input="checkNicknameUsed"
         @keyup.enter="handleLogin"
       />
+      <p v-if="nicknameUsed" class="login-note">
+        该昵称在本机使用过；密码不同会创建独立身份，看不到之前的数据。
+      </p>
       <input
         v-model="passwordInput"
         class="login-input"
@@ -513,6 +591,20 @@ onBeforeUnmount(() => {
     </div>
 
     <RouterView />
+
+    <!-- 首次登录：云端有数据时先确认，避免幽灵数据自动灌入 -->
+    <div v-if="remotePrompt" class="remote-mask" @click.self="skipRemote">
+      <div class="remote-card">
+        <div class="remote-icon">☁️</div>
+        <h3>检测到云端有日程</h3>
+        <p>当前账号在云端有 <b>{{ remotePrompt.count }}</b> 条日程，是否导入到本机？</p>
+        <p class="remote-hint">如果这不是你的数据，选「暂不导入」，之后可在设置里清空云端。</p>
+        <div class="remote-actions">
+          <button type="button" class="remote-skip" @click="skipRemote">暂不导入</button>
+          <button type="button" class="remote-import" @click="importRemote">导入 {{ remotePrompt.count }} 条</button>
+        </div>
+      </div>
+    </div>
   </template>
 </template>
 
@@ -584,6 +676,7 @@ onBeforeUnmount(() => {
 .login-btn:disabled { opacity: 0.6; cursor: not-allowed; box-shadow: none; }
 .login-tip { margin: 14px 0 0; font-size: 11px; color: #b0b7c0; }
 .login-warn { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: #d97706; text-align: left; }
+.login-note { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: #1677ff; text-align: left; }
 
 /* 右上角用户标签 */
 .user-chip {
@@ -685,6 +778,31 @@ onBeforeUnmount(() => {
   cursor: pointer;
   flex-shrink: 0;
 }
+
+/* 首次登录：云端数据确认弹窗 */
+.remote-mask {
+  position: fixed; inset: 0; z-index: 220;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(17, 24, 39, 0.45);
+  backdrop-filter: blur(2px);
+}
+.remote-card {
+  width: min(400px, 100%); padding: 26px 24px;
+  text-align: center; background: #fff; border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+}
+.remote-icon { font-size: 38px; line-height: 1; }
+.remote-card h3 { margin: 12px 0 8px; font-size: 17px; font-weight: 700; }
+.remote-card p { margin: 0 0 6px; font-size: 12.5px; line-height: 1.7; color: #6b7684; }
+.remote-hint { color: #9aa4af; font-size: 11.5px; }
+.remote-actions { display: flex; gap: 10px; margin-top: 18px; }
+.remote-skip,
+.remote-import {
+  flex: 1; padding: 10px; font-size: 13px;
+  border-radius: 9px; cursor: pointer; font-family: inherit;
+}
+.remote-skip { color: #57606a; background: #f5f7fa; border: 1px solid #e2e7ee; }
+.remote-import { color: #fff; background: #1677ff; border: none; box-shadow: 0 4px 12px rgba(22, 119, 255, 0.24); }
 
 
 </style>
