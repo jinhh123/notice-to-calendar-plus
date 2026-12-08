@@ -5,7 +5,8 @@
  */
 import { ref } from 'vue'
 import { showToast } from '../utils/toast'
-import { loadUserId } from '../utils/user'
+import { getNickname, loadUserId } from '../utils/user'
+import { deleteRemote } from '../utils/cloudSync'
 import { loadSchedules } from '../modules/storage'
 import { getBeijingToday } from '../modules/parser'
 
@@ -13,6 +14,7 @@ const APP_VERSION = 'v0.5-release'
 const FEEDBACK_URL = 'https://github.com/jinhh123/notice-to-calendar-plus/issues'
 
 const clearArmed = ref(false) // 清空数据的二次确认态
+const clearing = ref(false) // 清空中（等云端删除返回）
 let clearTimer = null
 
 async function copyUserId() {
@@ -70,8 +72,12 @@ function exportCsv() {
   showToast(`已导出 ${list.length} 条日程`, 'success')
 }
 
-/** 清空当前用户的本地数据（点两次确认，云端不删除） */
-function clearAllData() {
+/**
+ * 彻底清空：先删云端 KV，再清本地。
+ * 同时清掉历史遗留 key（无前缀 / 昵称前缀），否则刷新时 migrateLegacySchedules
+ * 会把早期测试数据重新迁移回来 —— 这就是「幽灵数据」复活的来源。
+ */
+async function clearAllData() {
   if (!clearArmed.value) {
     clearArmed.value = true
     clearTimer = setTimeout(() => {
@@ -83,22 +89,40 @@ function clearAllData() {
   const userId = loadUserId()
   if (!userId) return
 
-  try {
-    Object.keys(localStorage)
-      .filter(key => key.startsWith(`${userId}_`))
-      .forEach(key => localStorage.removeItem(key))
-  } catch {
-    // 忽略
-  }
-
+  clearing.value = true
   clearArmed.value = false
   if (clearTimer) {
     clearTimeout(clearTimer)
     clearTimer = null
   }
 
-  showToast('已清空本地数据', 'success')
-  setTimeout(() => window.location.reload(), 900)
+  // 1. 先删云端
+  const cloudOk = await deleteRemote(userId)
+
+  // 2. 清本地：当前 userId 前缀 + 历史遗留 key
+  const keys = new Set(
+    Object.keys(localStorage).filter(key => key.startsWith(`${userId}_`))
+  )
+  keys.add('notice_schedules') // 最早的无前缀数据
+
+  const nickname = getNickname()
+  if (nickname) keys.add(`user_${nickname}_notice_schedules`) // 上一版昵称前缀
+
+  try {
+    keys.forEach(key => localStorage.removeItem(key))
+  } catch {
+    // 忽略
+  }
+
+  clearing.value = false
+
+  if (cloudOk) {
+    showToast('已清空本地与云端数据', 'success', 4000)
+    setTimeout(() => window.location.reload(), 900)
+  } else {
+    // 云端没删掉时不要自动刷新，否则 pull 会把旧数据拉回来
+    showToast('本地已清空，但云端清空失败（网络或 KV 未绑定）；刷新前请先处理云端', 'error', 8000)
+  }
 }
 </script>
 
@@ -136,10 +160,10 @@ function clearAllData() {
         <div class="row danger">
           <div class="info">
             <strong>清空所有数据</strong>
-            <p>只清空本地，云端不删除；需点两次确认</p>
+            <p>本地 + 云端一起清空；需点两次确认</p>
           </div>
-          <button class="btn danger" type="button" @click="clearAllData">
-            {{ clearArmed ? '再点一次' : '清空' }}
+          <button class="btn danger" type="button" :disabled="clearing" @click="clearAllData">
+            {{ clearing ? '清空中…' : clearArmed ? '再点一次' : '清空' }}
           </button>
         </div>
       </article>

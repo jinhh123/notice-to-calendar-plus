@@ -88,6 +88,26 @@ export async function onRequestGet(context) {
   }
 }
 
+// DELETE /api/sync?userId=xxx   彻底删除该用户的云端数据
+export async function onRequestDelete(context) {
+  const { request, env } = context
+  if (!env.MY_KV) {
+    return json({ error: '服务端未绑定 MY_KV（请在 Pages 设置中配置 KV namespace）' }, 500)
+  }
+
+  const userId = normalizeUserId(new URL(request.url).searchParams.get('userId'))
+  if (!userId) {
+    return json({ error: '缺少或非法的 userId' }, 400)
+  }
+
+  try {
+    await env.MY_KV.delete(userId)
+    return json({ ok: true, userId })
+  } catch (err) {
+    return json({ error: '删除 KV 失败: ' + err.message }, 500)
+  }
+}
+
 // POST /api/sync   body: { userId, data, updatedAt }
 export async function onRequestPost(context) {
   const { request, env } = context

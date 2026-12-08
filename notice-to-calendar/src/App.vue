@@ -231,11 +231,10 @@ function migrateLegacySchedules() {
     const target = scopedKey('notice_schedules')
     if (localStorage.getItem(target)) return // 已有目标数据，不覆盖
 
-    const nickname = getNickname()
-    const candidates = [
-      'notice_schedules',                                  // 最早的无前缀数据
-      nickname ? `user_${nickname}_notice_schedules` : ''  // 上一版「昵称前缀」数据
-    ].filter(Boolean)
+    // 只迁移「最早的无前缀数据」。
+    // 昵称前缀（user_xxx_）不再迁移：同昵称不同密码是不同身份，
+    // 迁移可能把别人用同昵称测试留下的数据串进来（幽灵数据的来源之一）。
+    const candidates = ['notice_schedules']
 
     for (const key of candidates) {
       const legacy = localStorage.getItem(key)

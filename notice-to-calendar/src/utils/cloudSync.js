@@ -118,4 +118,34 @@ export async function pushRemote(userId, data) {
   }
 }
 
+/**
+ * 彻底删除云端数据（设置页「清空所有数据」用）。
+ * @param {string} userId
+ * @returns {Promise<boolean>} 成功 true，失败 false（只 warn，不 throw）
+ */
+export async function deleteRemote(userId) {
+  const id = normalizeUserId(userId)
+  if (!id) return false
+
+  const url = syncUrl(id)
+  console.log('[cloudSync] delete 请求：', url)
+
+  try {
+    const response = await fetch(url, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' }
+    })
+    console.log('[cloudSync] delete 响应状态：', response.status)
+
+    if (!response.ok) {
+      console.warn(`[cloudSync] 删除失败：HTTP ${response.status}（KV 可能未绑定）`)
+      return false
+    }
+    return true
+  } catch (err) {
+    console.warn('[cloudSync] 删除异常（离线或接口不可用）：', err?.message || err)
+    return false
+  }
+}
+
 
